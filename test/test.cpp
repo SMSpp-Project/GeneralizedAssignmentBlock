@@ -10,7 +10,11 @@
  * admit no feasible assignment; then, on a few random instances of type D,
  * it checks that the search over the ejection chains (RepairCfg-EC.txt)
  * gives a feasible assignment, which respects the fixed Variable and is
- * never worse than the one of the shift and swap moves alone.
+ * never worse than the one of the shift and swap moves alone, and that the
+ * improvement of a given assignment (RepairCfg-PR.txt), from the one the
+ * Variable hold and from the one set_start() gives, the latter with the
+ * duals of the assignment constraints as prices, is never worse than its
+ * start.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -104,13 +108,75 @@ static GeneralizedAssignmentBlock * type_d( Block::Index m , Block::Index n )
  }
 
 /*--------------------------------------------------------------------------*/
+// the improvement of the assignment the Variable hold, or of start if it is
+// not empty, worth value: it has to give a feasible assignment no worse,
+// which the Variable then hold; with start, the duals of the assignment
+// constraints are set to minus the second least cost of each job, and back
+// to zero afterwards
+
+static bool improve( GeneralizedAssignmentBlock * gab ,
+		     const std::string & what ,
+		     RepairGeneralizedAssignmentSolver * im ,
+		     const std::vector< Block::Index > & start , double value )
+{
+ const auto M = gab->get_NAgents();
+ auto asg = gab->get_static_constraint_v< FRowConstraint >( "assign" );
+ if( ! start.empty() )
+  for( Block::Index j = 0 ; j < gab->get_NJobs() ; ++j ) {
+   double c1 = gab->get_Cost( 0 , j );
+   double c2 = c1;
+   for( Block::Index i = 1 ; i < M ; ++i ) {
+    const double c = gab->get_Cost( i , j );
+    if( c < c1 ) {
+     c2 = c1;
+     c1 = c;
+     }
+    else
+     if( ( c < c2 ) || ( c2 == c1 ) )
+      c2 = c;
+    }
+   ( *asg )[ j ].set_dual( - c2 );
+   }
+ im->set_start( start );
+
+ bool ok = true;
+ const auto ri = im->compute();
+ if( ( ri != Solver::kLowPrecision ) || ( ! im->has_var_solution() ) ) {
+  std::cerr << what << ": status " << ri << std::endl;
+  ok = false;
+  }
+ else {
+  const double vi = im->get_var_value();
+  im->get_var_solution();
+  if( ! check_solution( gab , vi ) ) {
+   std::cerr << what << ": no feasible assignment worth " << vi
+	     << std::endl;
+   ok = false;
+   }
+  if( vi > value + 1e-9 ) {
+   std::cerr << what << ": " << vi << " from a start worth " << value
+	     << std::endl;
+   ok = false;
+   }
+  std::cout << what << ": from " << value << " to " << vi << std::endl;
+  }
+
+ for( auto & c : *asg )
+  c.set_dual( 0 );
+ im->set_start( {} );
+ return( ok );
+ }
+
+/*--------------------------------------------------------------------------*/
 // solves gab with the shift and swap moves and with the ejection chains,
 // both guided by the point the Variable hold, and checks that the latter
-// gives a feasible assignment no worse than the former; the Variable then
-// hold the assignment of the ejection chains
+// gives a feasible assignment no worse than the former; then it improves
+// the assignment of the former, held in the Variable, and that of the
+// latter, given by set_start() [see improve()]; the Variable then hold the
+// last improved assignment
 
 static bool compare( GeneralizedAssignmentBlock * gab , const char * what ,
-		     const ComputeConfig * ecfg )
+		     const ComputeConfig * ecfg , const ComputeConfig * icfg )
 {
  auto ss = dynamic_cast< RepairGeneralizedAssignmentSolver * >(
 	     Solver::new_Solver( "RepairGeneralizedAssignmentSolver" ) );
@@ -144,6 +210,23 @@ static bool compare( GeneralizedAssignmentBlock * gab , const char * what ,
    }
   std::cout << what << ": shift and swap " << vs << ", ejection chains "
 	    << ve << std::endl;
+
+  std::vector< Block::Index > start( gab->get_NJobs() );
+  for( Block::Index j = 0 ; j < gab->get_NJobs() ; ++j )
+   for( Block::Index i = 0 ; i < gab->get_NAgents() ; ++i )
+    if( gab->get_x( i , j ) > 0.5 )
+     start[ j ] = i;
+
+  auto im = dynamic_cast< RepairGeneralizedAssignmentSolver * >(
+	      Solver::new_Solver( "RepairGeneralizedAssignmentSolver" ) );
+  gab->register_Solver( im );
+  im->set_ComputeConfig( icfg );
+  ss->get_var_solution();
+  ok &= improve( gab , std::string( what ) + " shift and swap improved" ,
+		 im , {} , vs );
+  ok &= improve( gab , std::string( what ) + " ejection chains improved" ,
+		 im , start , ve );
+  gab->unregister_Solver( im , true );
   }
 
  gab->unregister_Solver( ss , true );
@@ -238,8 +321,13 @@ int main( int argc , char ** argv )
  // its agent
  auto cfg = dynamic_cast< ComputeConfig * >(
 	      Configuration::deserialize( "RepairCfg-EC.txt" ) );
- if( ! cfg ) {
-  std::cerr << "no ComputeConfig in RepairCfg-EC.txt" << std::endl;
+ auto icfg = dynamic_cast< ComputeConfig * >(
+	       Configuration::deserialize( "RepairCfg-PR.txt" ) );
+ if( ( ! cfg ) || ( ! icfg ) ) {
+  std::cerr << "no ComputeConfig in RepairCfg-EC.txt or RepairCfg-PR.txt"
+	    << std::endl;
+  delete cfg;
+  delete icfg;
   return( 1 );
   }
 
@@ -247,7 +335,7 @@ int main( int argc , char ** argv )
 				 { 5 , 30 } , { 8 , 48 } , { 10 , 60 } } ) {
   auto rg = type_d( m , n );
   const auto tag = "d" + std::to_string( m ) + "x" + std::to_string( n );
-  ok &= compare( rg , tag.c_str() , cfg );
+  ok &= compare( rg , tag.c_str() , cfg , icfg );
 
   Block::Index i0 = 0;
   Block::Index i1 = 0;
@@ -261,7 +349,7 @@ int main( int argc , char ** argv )
   rg->get_knapsack( h0 )->fix_x( true , 0 );
   rg->get_knapsack( i1 )->fix_x( false , 1 );
   const auto ftag = tag + " fixed";
-  ok &= compare( rg , ftag.c_str() , cfg );
+  ok &= compare( rg , ftag.c_str() , cfg , icfg );
   if( ( rg->get_x( h0 , 0 ) != 1 ) || ( rg->get_x( i1 , 1 ) != 0 ) ) {
    std::cerr << ftag << ": the fixings are not respected" << std::endl;
    ok = false;
@@ -271,6 +359,7 @@ int main( int argc , char ** argv )
   }
 
  delete cfg;
+ delete icfg;
 
  if( ! ok )
   return( 1 );

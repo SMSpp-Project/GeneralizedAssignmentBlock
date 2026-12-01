@@ -82,6 +82,10 @@ void RepairGeneralizedAssignmentSolver::set_par( idx_type par , int value )
   case( intChainRounds ): f_chain_rounds = std::max( value , 0 ); break;
   case( intCandAgents ):  f_cand_agents = std::max( value , 0 ); break;
   case( intLagIter ):     f_lag_iter = std::max( value , 0 ); break;
+  case( intStart ):       f_start_mode = std::max( value , 0 ); break;
+  case( intPrices ):      f_prices = std::max( value , 0 ); break;
+  case( intPathRelink ):  f_pr_iter = std::max( value , 0 ); break;
+  case( intElite ):       f_elite = std::max( value , 0 ); break;
   default:            CDASolver::set_par( par , value );
   }
  }
@@ -111,6 +115,10 @@ int RepairGeneralizedAssignmentSolver::get_int_par( idx_type par ) const
   case( intChainRounds ): return( f_chain_rounds );
   case( intCandAgents ):  return( f_cand_agents );
   case( intLagIter ):     return( f_lag_iter );
+  case( intStart ):       return( f_start_mode );
+  case( intPrices ):      return( f_prices );
+  case( intPathRelink ):  return( f_pr_iter );
+  case( intElite ):       return( f_elite );
   default:            return( CDASolver::get_int_par( par ) );
   }
  }
@@ -155,14 +163,29 @@ int RepairGeneralizedAssignmentSolver::compute( bool changedvars )
   return( kInfeasible );
   }
 
+ // the pool of the path relinking, filled by record() and the chains
+ f_nelite = 0;
+ f_pr_next = 0;
+ if( ( f_pr_iter > 0 ) && ( f_elite > 0 ) ) {
+  v_eval.assign( f_elite , 0 );
+  v_elite.resize( std::size_t( f_elite ) * f_N );
+  v_diff.resize( f_N );
+  }
+ else
+  v_eval.clear();
+
+ const bool started = ( f_start_mode > 0 ) && place_start();
  construct();
  record();
+
+ // a feasible start goes to the ejection chains at once
+ const bool improve = started && f_has_sol && ( f_chain_len > 0 );
 
  // the repair, then the rounds on the penalized cost, whose weights start
  // from the cost of a unit of resource in the instance, then those over
  // the ejection chains
- if( local_search( {} ) && ( ( f_n_rounds > 0 ) || ( f_chain_len > 0 ) )
-     && ( f_M > 1 ) ) {
+ if( ( improve || local_search( {} ) ) &&
+     ( ( f_n_rounds > 0 ) || ( f_chain_len > 0 ) ) && ( f_M > 1 ) ) {
   double sc = 0;
   double sa = 0;
   for( Index k = 0 ; k < f_M * f_N ; ++k )
@@ -174,7 +197,7 @@ int RepairGeneralizedAssignmentSolver::compute( bool changedvars )
 
   std::vector< double > alpha( f_M , a0 );
   bool go = true;
-  for( int r = 0 ; r < f_n_rounds ; ++r ) {
+  for( int r = 0 ; ( ! improve ) && ( r < f_n_rounds ) ; ++r ) {
    if( ! local_search( alpha ) ) {
     go = false;
     break;
@@ -304,6 +327,45 @@ bool RepairGeneralizedAssignmentSolver::read_instance( void )
 
 /*--------------------------------------------------------------------------*/
 
+bool RepairGeneralizedAssignmentSolver::place_start( void )
+{
+ // the start given by set_start(), or else the assignment the Variable hold
+ const std::vector< Index > * st = & v_given;
+ if( v_given.size() != f_N ) {
+  v_start.assign( f_N , Inf< Index >() );
+  for( Index i = 0 ; i < f_M ; ++i ) {
+   const auto bkb = f_GAB->get_knapsack( i );
+   if( bkb->get_number_static_variables() == 0 )
+    return( false );
+   for( Index j = 0 ; j < f_N ; ++j )
+    if( bkb->get_x( j ) >= 0.5 ) {
+     if( v_start[ j ] != Inf< Index >() )
+      return( false );
+     v_start[ j ] = i;
+     }
+   }
+  for( Index j = 0 ; j < f_N ; ++j )
+   if( v_start[ j ] == Inf< Index >() )
+    return( false );
+  st = & v_start;
+  }
+
+ // the jobs the fixings allow where the start puts them; the others are
+ // left to the construction
+ for( Index j = 0 ; j < f_N ; ++j ) {
+  const Index i = ( *st )[ j ];
+  if( v_forced[ j ] || ( i >= f_M ) || ( ! allowed( i , j ) ) )
+   continue;
+  v_asg[ j ] = i;
+  v_load[ i ] += v_A[ i * f_N + j ];
+  }
+
+ return( true );
+
+ }  // end( RepairGeneralizedAssignmentSolver::place_start )
+
+/*--------------------------------------------------------------------------*/
+
 void RepairGeneralizedAssignmentSolver::construct( void )
 {
  // the key of job j for agent i, which puts a larger guide before any
@@ -314,7 +376,7 @@ void RepairGeneralizedAssignmentSolver::construct( void )
  order.reserve( f_N );
 
  for( Index j = 0 ; j < f_N ; ++j ) {
-  if( v_forced[ j ] )
+  if( v_asg[ j ] != Inf< Index >() )  // fixed, or placed by the start
    continue;
 
   double cmin = Inf< double >();
@@ -526,6 +588,22 @@ void RepairGeneralizedAssignmentSolver::chain_phase(
  if( f_has_sol )
   v_asg = v_sol;
 
+ if( ! chain_rounds( alpha ) )
+  return;
+
+ if( ( ! v_eval.empty() ) && f_has_sol ) {
+  if( f_log && ( f_log_verb > 0 ) )
+   *f_log << "RepairGeneralizedAssignmentSolver: before the path relinking "
+	  << "cost = " << f_value << ", " << f_moves << " moves" << std::endl;
+  path_relink( alpha );
+  }
+ }  // end( RepairGeneralizedAssignmentSolver::chain_phase )
+
+/*--------------------------------------------------------------------------*/
+
+bool RepairGeneralizedAssignmentSolver::chain_rounds(
+					     std::vector< double > & alpha )
+{
  for( int r = 0 ; r < f_chain_rounds ; ++r ) {
   // the loads, the cost and the job lists afresh, those kept along the
   // moves drifting
@@ -541,11 +619,153 @@ void RepairGeneralizedAssignmentSolver::chain_phase(
    }
 
   if( ! chain_search( alpha ) )
-   break;
+   return( false );
+
+  // a feasible local optimum goes to the pool
+  if( ( ! v_eval.empty() ) && feasible() ) {
+   double c = 0;
+   for( Index j = 0 ; j < f_N ; ++j )
+    c += v_C[ v_asg[ j ] * f_N + j ];
+   offer( c );
+   }
 
   update_weights( alpha );
   }
- }  // end( RepairGeneralizedAssignmentSolver::chain_phase )
+
+ return( true );
+
+ }  // end( RepairGeneralizedAssignmentSolver::chain_rounds )
+
+/*--------------------------------------------------------------------------*/
+
+bool RepairGeneralizedAssignmentSolver::path_relink(
+					     std::vector< double > & alpha )
+{
+ // the change of the penalty of agent i when its load moves by delta
+ auto pen = [ & ]( Index i , double delta ) {
+  return( alpha[ i ] * ( excess( i , v_load[ i ] + delta )
+			 - excess( i , v_load[ i ] ) ) );
+  };
+
+ // job j to agent h, keeping the loads and the cost
+ auto shift = [ this ]( Index j , Index h ) {
+  const Index i = v_asg[ j ];
+  v_load[ i ] -= v_A[ i * f_N + j ];
+  v_load[ h ] += v_A[ h * f_N + j ];
+  f_cost += v_C[ h * f_N + j ] - v_C[ i * f_N + j ];
+  v_asg[ j ] = h;
+  };
+
+ for( int it = 0 ; it < f_pr_iter ; ++it ) {
+  if( out_of_limits() )
+   return( false );
+
+  // the next assignment of the pool that differs from the best one in two
+  // jobs at least, the jobs where they differ in v_diff
+  Index e = Inf< Index >();
+  Index nd = 0;
+  for( Index t = 0 ; t < f_nelite ; ++t ) {
+   const Index q = ( f_pr_next + t ) % f_nelite;
+   const Index * const s = v_elite.data() + q * f_N;
+   nd = 0;
+   for( Index j = 0 ; j < f_N ; ++j )
+    if( s[ j ] != v_sol[ j ] )
+     v_diff[ nd++ ] = j;
+   if( nd >= 2 ) {
+    e = q;
+    break;
+    }
+   }
+  if( e == Inf< Index >() )  // nothing to relink
+   return( true );
+  f_pr_next = ( e + 1 ) % f_nelite;
+
+  const Index * const se = v_elite.data() + e * f_N;
+  std::copy( se , se + f_N , v_asg.begin() );
+  v_load.assign( f_M , 0 );
+  f_cost = 0;
+  for( Index j = 0 ; j < f_N ; ++j ) {
+   v_load[ v_asg[ j ] ] += v_A[ v_asg[ j ] * f_N + j ];
+   f_cost += v_C[ v_asg[ j ] * f_N + j ];
+   }
+
+  // the walk toward the best one, each step the move of least change of
+  // the penalized cost, up to the point before the best one; bs steps lead
+  // to the point of least penalized cost
+  double P = 0;
+  double bP = Inf< double >();
+  Index bs = 0;
+  for( Index s = 0 ; s + 1 < nd ; ++s ) {
+   Index bq = s;
+   double bd = Inf< double >();
+   for( Index q = s ; q < nd ; ++q ) {
+    const Index j = v_diff[ q ];
+    const Index i = v_asg[ j ];
+    const Index h = v_sol[ j ];
+    const double d = v_C[ h * f_N + j ] - v_C[ i * f_N + j ]
+                     + pen( i , - v_A[ i * f_N + j ] )
+                     + pen( h , v_A[ h * f_N + j ] );
+    if( d < bd ) {
+     bd = d;
+     bq = q;
+     }
+    }
+   std::swap( v_diff[ s ] , v_diff[ bq ] );
+   shift( v_diff[ s ] , v_sol[ v_diff[ s ] ] );
+   P += bd;
+   if( P < bP ) {
+    bP = P;
+    bs = s + 1;
+    }
+   }
+
+  // back to the point after bs steps
+  for( Index s = nd - 1 ; s > bs ; ) {
+   --s;
+   shift( v_diff[ s ] , se[ v_diff[ s ] ] );
+   }
+
+  record();
+  if( ! chain_rounds( alpha ) )
+   return( false );
+  }
+
+ return( true );
+
+ }  // end( RepairGeneralizedAssignmentSolver::path_relink )
+
+/*--------------------------------------------------------------------------*/
+
+void RepairGeneralizedAssignmentSolver::offer( double cost )
+{
+ if( v_eval.empty() )  // no path relinking
+  return;
+
+ const double tol = kEps * std::max( 1.0 , std::abs( cost ) );
+ Index worst = 0;
+ for( Index q = 0 ; q < f_nelite ; ++q ) {
+  if( std::abs( v_eval[ q ] - cost ) <= tol ) {
+   const Index * const s = v_elite.data() + q * f_N;
+   if( std::equal( s , s + f_N , v_asg.begin() ) )  // there already
+    return;
+   }
+  if( v_eval[ q ] > v_eval[ worst ] )
+   worst = q;
+  }
+
+ Index q = f_nelite;
+ if( f_nelite < v_eval.size() )
+  ++f_nelite;
+ else {
+  if( cost >= v_eval[ worst ] - tol )
+   return;
+  q = worst;
+  }
+
+ std::copy( v_asg.begin() , v_asg.end() , v_elite.begin() + q * f_N );
+ v_eval[ q ] = cost;
+
+ }  // end( RepairGeneralizedAssignmentSolver::offer )
 
 /*--------------------------------------------------------------------------*/
 
@@ -568,6 +788,19 @@ void RepairGeneralizedAssignmentSolver::chain_prepare( void )
     lagr = true;
    }
   }
+
+ // or the costs out of the multipliers of the Constraint "assign", if any
+ if( f_prices > 0 )
+  if( const auto asg = f_GAB->get_static_constraint_v< FRowConstraint >(
+							       "assign" ) ;
+      asg && ( asg->size() == f_N ) &&
+      std::any_of( asg->begin() , asg->end() , []( const auto & c ) {
+		    return( c.get_dual() != 0 ); } ) ) {
+   for( Index i = 0 ; i < f_M ; ++i )
+    for( Index j = 0 ; j < f_N ; ++j )
+     v_rc[ i * f_N + j ] = v_C[ i * f_N + j ] + ( *asg )[ j ].get_dual();
+   lagr = true;
+   }
 
  // the price v of the capacity of each agent
  std::vector< double > v( f_M , 0 );
@@ -968,6 +1201,7 @@ void RepairGeneralizedAssignmentSolver::record( void )
  v_sol = v_asg;
  f_value = f_cost;
  f_has_sol = true;
+ offer( f_cost );
 
  }  // end( RepairGeneralizedAssignmentSolver::record )
 

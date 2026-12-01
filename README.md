@@ -36,9 +36,13 @@ the excess, with adaptive weights (as in M. Yagiura, T. Ibaraki, F. Glover,
 INFORMS Journal on Computing 16(2), 133-151, 2004). With a positive
 `intChainLength` it goes on over the ejection chains of the same paper,
 each job moving only to the agents of smallest reduced cost, out of the
-Lagrangian costs that the sub-`Block` hold. It respects the fixed
-`Variable`, and it can be the primal recovery of a `PrimalProximalHeur`
-(`strRecoveryBSC`).
+Lagrangian costs that the sub-`Block` hold, and with a positive
+`intPathRelink` it relinks the best assignment with a pool of good ones,
+as in the path relinking of the same authors (European Journal of
+Operational Research 169(2), 548-569, 2006). With `intStart` 1 it improves
+a given assignment (`set_start()`, or the one the `Variable` hold) instead
+of building one. It respects the fixed `Variable`, and it can be the primal
+recovery of a `PrimalProximalHeur` (`strRecoveryBSC`).
 
 
 ## Getting started

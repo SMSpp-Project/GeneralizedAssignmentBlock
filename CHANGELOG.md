@@ -36,6 +36,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `intChainLength` (default 0, no ejection chains), `intChainRounds`,
   `intCandAgents` and `intLagIter` set it
 
+- `RepairGeneralizedAssignmentSolver` can improve a given assignment, the
+  one `set_start()` gives or the one the Variable hold, the ejection chains
+  starting at once from it when it is feasible (`intStart`, default 0, the
+  construction as before); it can price the candidate lists by the duals of
+  the assignment constraints, which `LagrangianDualSolver` writes there
+  (`intPrices`, default 0), and go on with the path relinking of Yagiura,
+  Ibaraki and Glover between the best assignment and a pool of good ones
+  (`intPathRelink`, default 0, none, and `intElite`, default 10)
+
 ### Changed
 
 - the makefiles of a new module give its shared library by default on Linux
