@@ -29,6 +29,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   respecting the fixed Variable, which can be the primal recovery of a
   `PrimalProximalHeur`
 
+- `RepairGeneralizedAssignmentSolver` can go on with a local search over the
+  ejection chains of Yagiura, Ibaraki and Glover on the penalized cost, the
+  agents of each job restricted to those of smallest reduced cost, the
+  Lagrangian costs that the sub-Block hold plus a price of the capacities;
+  `intChainLength` (default 0, no ejection chains), `intChainRounds`,
+  `intCandAgents` and `intLagIter` set it
+
 ### Changed
 
 - the makefiles of a new module give its shared library by default on Linux

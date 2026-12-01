@@ -33,7 +33,10 @@ that point and by the costs, then a local search with shift and swap moves,
 first on the excess over the capacities and then on the cost penalized by
 the excess, with adaptive weights (as in M. Yagiura, T. Ibaraki, F. Glover,
 "An ejection chain approach for the generalized assignment problem",
-INFORMS Journal on Computing 16(2), 133-151, 2004). It respects the fixed
+INFORMS Journal on Computing 16(2), 133-151, 2004). With a positive
+`intChainLength` it goes on over the ejection chains of the same paper,
+each job moving only to the agents of smallest reduced cost, out of the
+Lagrangian costs that the sub-`Block` hold. It respects the fixed
 `Variable`, and it can be the primal recovery of a `PrimalProximalHeur`
 (`strRecoveryBSC`).
 

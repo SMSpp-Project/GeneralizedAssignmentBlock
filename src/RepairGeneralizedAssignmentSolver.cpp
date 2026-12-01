@@ -78,6 +78,10 @@ void RepairGeneralizedAssignmentSolver::set_par( idx_type par , int value )
   case( intMaxIter ): f_max_iter = value; break;
   case( intLogVerb ): f_log_verb = value; break;
   case( intNRounds ): f_n_rounds = std::max( value , 0 ); break;
+  case( intChainLength ): f_chain_len = std::max( value , 0 ); break;
+  case( intChainRounds ): f_chain_rounds = std::max( value , 0 ); break;
+  case( intCandAgents ):  f_cand_agents = std::max( value , 0 ); break;
+  case( intLagIter ):     f_lag_iter = std::max( value , 0 ); break;
   default:            CDASolver::set_par( par , value );
   }
  }
@@ -103,6 +107,10 @@ int RepairGeneralizedAssignmentSolver::get_int_par( idx_type par ) const
   case( intMaxIter ): return( f_max_iter );
   case( intLogVerb ): return( f_log_verb );
   case( intNRounds ): return( f_n_rounds );
+  case( intChainLength ): return( f_chain_len );
+  case( intChainRounds ): return( f_chain_rounds );
+  case( intCandAgents ):  return( f_cand_agents );
+  case( intLagIter ):     return( f_lag_iter );
   default:            return( CDASolver::get_int_par( par ) );
   }
  }
@@ -151,8 +159,10 @@ int RepairGeneralizedAssignmentSolver::compute( bool changedvars )
  record();
 
  // the repair, then the rounds on the penalized cost, whose weights start
- // from the cost of a unit of resource in the instance
- if( local_search( {} ) && ( f_n_rounds > 0 ) && ( f_M > 1 ) ) {
+ // from the cost of a unit of resource in the instance, then those over
+ // the ejection chains
+ if( local_search( {} ) && ( ( f_n_rounds > 0 ) || ( f_chain_len > 0 ) )
+     && ( f_M > 1 ) ) {
   double sc = 0;
   double sa = 0;
   for( Index k = 0 ; k < f_M * f_N ; ++k )
@@ -163,17 +173,26 @@ int RepairGeneralizedAssignmentSolver::compute( bool changedvars )
   const double a0 = ( sa > 0 ) && ( sc > 0 ) ? sc / sa : 1;
 
   std::vector< double > alpha( f_M , a0 );
+  bool go = true;
   for( int r = 0 ; r < f_n_rounds ; ++r ) {
-   if( ! local_search( alpha ) )
+   if( ! local_search( alpha ) ) {
+    go = false;
     break;
+    }
+   update_weights( alpha );
+   }
 
-   if( feasible() )
-    for( auto & a : alpha )
-     a *= f_pen_decr;
-   else
-    for( Index i = 0 ; i < f_M ; ++i )
-     if( v_load[ i ] > v_B[ i ] + v_tol[ i ] )
-      alpha[ i ] *= f_pen_incr;
+  if( go && ( f_chain_len > 0 ) ) {
+   if( f_log && ( f_log_verb > 0 ) ) {
+    *f_log << "RepairGeneralizedAssignmentSolver: before the ejection "
+	   << "chains ";
+    if( f_has_sol )
+     *f_log << "cost = " << f_value;
+    else
+     *f_log << "no feasible assignment";
+    *f_log << ", " << f_moves << " moves" << std::endl;
+    }
+   chain_phase( alpha );
    }
   }
 
@@ -481,6 +500,451 @@ bool RepairGeneralizedAssignmentSolver::local_search(
   record();
   }
  }  // end( RepairGeneralizedAssignmentSolver::local_search )
+
+/*--------------------------------------------------------------------------*/
+
+void RepairGeneralizedAssignmentSolver::update_weights(
+					     std::vector< double > & alpha )
+{
+ if( feasible() )
+  for( auto & a : alpha )
+   a *= f_pen_decr;
+ else
+  for( Index i = 0 ; i < f_M ; ++i )
+   if( v_load[ i ] > v_B[ i ] + v_tol[ i ] )
+    alpha[ i ] *= f_pen_incr;
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void RepairGeneralizedAssignmentSolver::chain_phase(
+					     std::vector< double > & alpha )
+{
+ chain_prepare();
+
+ // from the best feasible assignment, if any
+ if( f_has_sol )
+  v_asg = v_sol;
+
+ for( int r = 0 ; r < f_chain_rounds ; ++r ) {
+  // the loads, the cost and the job lists afresh, those kept along the
+  // moves drifting
+  v_load.assign( f_M , 0 );
+  v_acnt.assign( f_M , 0 );
+  f_cost = 0;
+  for( Index j = 0 ; j < f_N ; ++j ) {
+   const Index i = v_asg[ j ];
+   v_load[ i ] += v_A[ i * f_N + j ];
+   f_cost += v_C[ i * f_N + j ];
+   v_apos[ j ] = v_acnt[ i ];
+   v_ajobs[ i * f_N + v_acnt[ i ]++ ] = j;
+   }
+
+  if( ! chain_search( alpha ) )
+   break;
+
+  update_weights( alpha );
+  }
+ }  // end( RepairGeneralizedAssignmentSolver::chain_phase )
+
+/*--------------------------------------------------------------------------*/
+
+void RepairGeneralizedAssignmentSolver::chain_prepare( void )
+{
+ // the costs in the Objective of the sub-Block, which are the Lagrangian
+ // ones if they differ from those of the GeneralizedAssignmentBlock
+ v_rc.resize( f_M * f_N );
+ bool lagr = false;
+ for( Index i = 0 ; i < f_M ; ++i ) {
+  const auto bkb = f_GAB->get_knapsack( i );
+  const auto & P = bkb->get_Profits();
+  const double sgn = ( bkb->get_objective_sense() == Objective::eMax )
+                     ? -1 : 1;
+  for( Index j = 0 ; j < f_N ; ++j ) {
+   const auto k = i * f_N + j;
+   v_rc[ k ] = ( j < P.size() ) ? sgn * P[ j ] : v_C[ k ];
+   if( std::abs( v_rc[ k ] - v_C[ k ] ) >
+       kEps * std::max( 1.0 , std::abs( v_C[ k ] ) ) )
+    lagr = true;
+   }
+  }
+
+ // the price v of the capacity of each agent
+ std::vector< double > v( f_M , 0 );
+ std::vector< Index > idx;
+ idx.reserve( std::max( f_M , f_N ) );
+
+ if( lagr )
+  // the dual of the capacity in the continuous knapsack of each agent with
+  // the Lagrangian costs: the ratio of the item that does not fit whole,
+  // the items being taken by increasing (negative) cost per resource
+  for( Index i = 0 ; i < f_M ; ++i ) {
+   double room = v_B[ i ];
+   idx.clear();
+   for( Index j = 0 ; j < f_N ; ++j ) {
+    const auto k = i * f_N + j;
+    if( v_forced[ j ] ) {
+     if( v_fix[ k ] == 2 )
+      room -= v_A[ k ];
+     continue;
+     }
+    if( allowed( i , j ) && ( v_rc[ k ] < 0 ) ) {
+     if( v_A[ k ] > 0 )
+      idx.push_back( j );
+     else
+      room -= v_A[ k ];
+     }
+    }
+   const double * const l = v_rc.data() + i * f_N;
+   const double * const a = v_A.data() + i * f_N;
+   std::sort( idx.begin() , idx.end() , [ l , a ]( Index p , Index q ) {
+     return( l[ p ] / a[ p ] < l[ q ] / a[ q ] ); } );
+   for( const auto j : idx ) {
+    if( a[ j ] > room ) {
+     v[ i ] = - l[ j ] / a[ j ];
+     break;
+     }
+    room -= a[ j ];
+    }
+   }
+ else
+  if( f_lag_iter > 0 ) {
+   // a subgradient method on the relaxation of the capacities, maximizing
+   // sum_j min_i { C_ij + v_i A_ij } - sum_i v_i B_i over v >= 0, with the
+   // step of Polyak toward the cost of the best assignment found
+   double ub = f_value;
+   if( ! f_has_sol ) {
+    ub = 0;
+    for( Index j = 0 ; j < f_N ; ++j ) {
+     double cm = 0;
+     for( Index i = 0 ; i < f_M ; ++i )
+      if( allowed( i , j ) )
+       cm = std::max( cm , std::abs( v_C[ i * f_N + j ] ) );
+     ub += cm;
+     }
+    }
+
+   std::vector< double > g( f_M );
+   std::vector< double > vb( f_M , 0 );
+   double best = - Inf< double >();
+   double theta = 2;
+   int noimp = 0;
+   for( int it = 0 ; it < f_lag_iter ; ++it ) {
+    double lv = 0;
+    for( Index i = 0 ; i < f_M ; ++i ) {
+     lv -= v[ i ] * v_B[ i ];
+     g[ i ] = - v_B[ i ];
+     }
+    for( Index j = 0 ; j < f_N ; ++j ) {
+     Index bi = Inf< Index >();
+     double bv = Inf< double >();
+     for( Index i = 0 ; i < f_M ; ++i ) {
+      const auto k = i * f_N + j;
+      if( v_forced[ j ] ? ( v_fix[ k ] != 2 ) : ( ! allowed( i , j ) ) )
+       continue;
+      const double rv = v_C[ k ] + v[ i ] * v_A[ k ];
+      if( rv < bv ) {
+       bv = rv;
+       bi = i;
+       }
+      }
+     lv += bv;
+     g[ bi ] += v_A[ bi * f_N + j ];
+     }
+
+    if( lv > best + kEps * std::max( 1.0 , std::abs( best ) ) ) {
+     best = lv;
+     vb = v;
+     noimp = 0;
+     }
+    else
+     if( ++noimp >= 10 ) {
+      theta /= 2;
+      noimp = 0;
+      }
+
+    double nn = 0;
+    for( Index i = 0 ; i < f_M ; ++i )
+     if( ( v[ i ] > 0 ) || ( g[ i ] > 0 ) )
+      nn += g[ i ] * g[ i ];
+    if( ( nn <= 0 ) || ( ub <= lv ) || out_of_limits() )
+     break;
+
+    const double step = theta * ( ub - lv ) / nn;
+    for( Index i = 0 ; i < f_M ; ++i )
+     v[ i ] = std::max( 0.0 , v[ i ] + step * g[ i ] );
+    }
+
+   v = vb;
+   }
+
+ for( Index i = 0 ; i < f_M ; ++i )
+  for( Index j = 0 ; j < f_N ; ++j )
+   v_rc[ i * f_N + j ] += v[ i ] * v_A[ i * f_N + j ];
+
+ // the candidate list of each free job: its allowed agents of smallest
+ // reduced cost, and the two least costs among them
+ f_K = ( ( f_cand_agents <= 0 ) || ( Index( f_cand_agents ) > f_M ) )
+       ? f_M : Index( f_cand_agents );
+ v_cand.assign( f_N * f_K , 0 );
+ v_ncand.assign( f_N , 0 );
+ v_cheap.assign( f_N , Inf< Index >() );
+ v_cheap1.assign( f_N , Inf< double >() );
+ v_cheap2.assign( f_N , Inf< double >() );
+ for( Index j = 0 ; j < f_N ; ++j ) {
+  if( v_forced[ j ] )
+   continue;
+  idx.clear();
+  for( Index i = 0 ; i < f_M ; ++i )
+   if( allowed( i , j ) )
+    idx.push_back( i );
+  const Index nc = std::min( f_K , Index( idx.size() ) );
+  const double * const r = v_rc.data();
+  const Index n = f_N;
+  std::partial_sort( idx.begin() , idx.begin() + nc , idx.end() ,
+		     [ r , n , j ]( Index p , Index q ) {
+		      return( r[ p * n + j ] < r[ q * n + j ] ); } );
+  v_ncand[ j ] = nc;
+  for( Index m = 0 ; m < nc ; ++m ) {
+   const Index i = idx[ m ];
+   v_cand[ j * f_K + m ] = i;
+   const double c = v_C[ i * f_N + j ];
+   if( c < v_cheap1[ j ] ) {
+    v_cheap2[ j ] = v_cheap1[ j ];
+    v_cheap1[ j ] = c;
+    v_cheap[ j ] = i;
+    }
+   else
+    v_cheap2[ j ] = std::min( v_cheap2[ j ] , c );
+   }
+  }
+
+ // the job lists of the agents and the room for the chains
+ v_ajobs.assign( f_M * f_N , 0 );
+ v_acnt.assign( f_M , 0 );
+ v_apos.assign( f_N , 0 );
+ v_inchain.assign( f_M , 0 );
+ const auto len = std::size_t( std::min( Index( f_chain_len ) , f_N ) ) + 1;
+ v_pj.assign( len , 0 );
+ v_pa.assign( len , 0 );
+ v_bj.assign( len , 0 );
+ v_ba.assign( len , 0 );
+ f_next = 0;
+
+ }  // end( RepairGeneralizedAssignmentSolver::chain_prepare )
+
+/*--------------------------------------------------------------------------*/
+
+bool RepairGeneralizedAssignmentSolver::chain_search(
+				       const std::vector< double > & alpha )
+{
+ const Index L = std::min( Index( f_chain_len ) , f_N );
+
+ // the change of the penalty of agent i when its load moves by delta
+ auto pen = [ & ]( Index i , double delta ) {
+  return( alpha[ i ] * ( excess( i , v_load[ i ] + delta )
+			 - excess( i , v_load[ i ] ) ) );
+  };
+
+ // the least change of cost of job j leaving agent t for another agent of
+ // its candidate list
+ auto away = [ this ]( Index j , Index t ) {
+  return( ( v_cheap[ j ] != t ? v_cheap1[ j ] : v_cheap2[ j ] )
+	  - v_C[ t * f_N + j ] );
+  };
+
+ for( ;; ) {
+  bool moved = false;
+  for( Index s = 0 ; s < f_N ; ++s ) {
+   if( out_of_limits() )
+    return( false );
+
+   const Index j1 = ( f_next + s ) % f_N;
+   if( v_forced[ j1 ] )
+    continue;
+
+   const Index i1 = v_asg[ j1 ];
+   const double a11 = v_A[ i1 * f_N + j1 ];
+   const double c11 = v_C[ i1 * f_N + j1 ];
+   const double p1 = pen( i1 , - a11 );
+   const Index * const c1 = v_cand.data() + j1 * f_K;
+
+   // the best chain of j1: its length, the agent it ends on, its value
+   Index bk = 0;
+   Index bt = 0;
+   double bv = - kEps * std::max( 1.0 , std::abs( f_cost ) );
+
+   // the shifts of j1
+   for( Index m = 0 ; m < v_ncand[ j1 ] ; ++m ) {
+    const Index t = c1[ m ];
+    if( t == i1 )
+     continue;
+    const double tv = v_C[ t * f_N + j1 ] - c11 + p1
+                      + pen( t , v_A[ t * f_N + j1 ] );
+    if( tv < bv ) {
+     bv = tv;
+     bk = 1;
+     bt = t;
+     v_bj[ 0 ] = j1;
+     v_ba[ 0 ] = i1;
+     }
+    }
+
+   // the chains of two jobs or more, out of each agent of the list of j1
+   v_inchain[ i1 ] = 1;
+   v_pj[ 0 ] = j1;
+   v_pa[ 0 ] = i1;
+   for( Index m = 0 ; ( L > 1 ) && ( m < v_ncand[ j1 ] ) ; ++m ) {
+    Index t = c1[ m ];
+    if( t == i1 )
+     continue;
+
+    // the job of t that j1 ejects
+    Index jn = Inf< Index >();
+    double sn = Inf< double >();
+    double dn = 0;
+    const double cj = v_C[ t * f_N + j1 ] - c11;
+    const double aj = v_A[ t * f_N + j1 ];
+    for( Index q = 0 ; q < v_acnt[ t ] ; ++q ) {
+     const Index jq = v_ajobs[ t * f_N + q ];
+     if( v_forced[ jq ] )
+      continue;
+     const double d = cj + pen( t , aj - v_A[ t * f_N + jq ] );
+     const double sc = d + away( jq , t );
+     if( sc < sn ) {
+      sn = sc;
+      jn = jq;
+      dn = d;
+      }
+     }
+    if( jn == Inf< Index >() )
+     continue;
+
+    v_inchain[ t ] = 1;
+    v_pj[ 1 ] = jn;
+    v_pa[ 1 ] = t;
+    double D = dn;
+    Index k = 2;
+    for( ;; ) {
+     // job jk is in hand, out of agent ik
+     const Index jk = v_pj[ k - 1 ];
+     const Index ik = v_pa[ k - 1 ];
+     const double ckk = v_C[ ik * f_N + jk ];
+     const Index * const ck = v_cand.data() + jk * f_K;
+
+     // the cycle: jk to i1
+     if( allowed( i1 , jk ) ) {
+      const double tv = D + v_C[ i1 * f_N + jk ] - ckk
+                        + pen( i1 , v_A[ i1 * f_N + jk ] - a11 );
+      if( tv < bv ) {
+       bv = tv;
+       bk = k;
+       bt = i1;
+       std::copy( v_pj.begin() , v_pj.begin() + k , v_bj.begin() );
+       std::copy( v_pa.begin() , v_pa.begin() + k , v_ba.begin() );
+       }
+      }
+
+     // the paths: jk to an agent out of the chain
+     for( Index h = 0 ; h < v_ncand[ jk ] ; ++h ) {
+      const Index u = ck[ h ];
+      if( v_inchain[ u ] )
+       continue;
+      const double tv = D + v_C[ u * f_N + jk ] - ckk + p1
+                        + pen( u , v_A[ u * f_N + jk ] );
+      if( tv < bv ) {
+       bv = tv;
+       bk = k;
+       bt = u;
+       std::copy( v_pj.begin() , v_pj.begin() + k , v_bj.begin() );
+       std::copy( v_pa.begin() , v_pa.begin() + k , v_ba.begin() );
+       }
+      }
+
+     if( k >= L )
+      break;
+
+     // the greedy step: the agent out of the chain and its job that jk
+     // ejects
+     Index tn = Inf< Index >();
+     jn = Inf< Index >();
+     sn = Inf< double >();
+     for( Index h = 0 ; h < v_ncand[ jk ] ; ++h ) {
+      const Index u = ck[ h ];
+      if( v_inchain[ u ] )
+       continue;
+      const double cu = D + v_C[ u * f_N + jk ] - ckk;
+      const double au = v_A[ u * f_N + jk ];
+      for( Index q = 0 ; q < v_acnt[ u ] ; ++q ) {
+       const Index jq = v_ajobs[ u * f_N + q ];
+       if( v_forced[ jq ] )
+	continue;
+       const double d = cu + pen( u , au - v_A[ u * f_N + jq ] );
+       const double sc = d + away( jq , u );
+       if( sc < sn ) {
+	sn = sc;
+	jn = jq;
+	tn = u;
+	dn = d;
+	}
+       }
+      }
+     if( jn == Inf< Index >() )
+      break;
+
+     v_inchain[ tn ] = 1;
+     v_pj[ k ] = jn;
+     v_pa[ k ] = tn;
+     D = dn;
+     ++k;
+     }
+
+    for( Index q = 1 ; q < k ; ++q )
+     v_inchain[ v_pa[ q ] ] = 0;
+    }
+   v_inchain[ i1 ] = 0;
+
+   if( bk == 0 )
+    continue;
+
+   // each job of the chain to the agent of the next one, the last to bt
+   for( Index q = 0 ; q + 1 < bk ; ++q )
+    chain_move( v_bj[ q ] , v_ba[ q + 1 ] );
+   chain_move( v_bj[ bk - 1 ] , bt );
+
+   ++f_moves;
+   record();
+   f_next = ( j1 + 1 ) % f_N;
+   moved = true;
+   break;
+   }
+
+  if( ! moved )  // a local optimum
+   return( true );
+  }
+ }  // end( RepairGeneralizedAssignmentSolver::chain_search )
+
+/*--------------------------------------------------------------------------*/
+
+void RepairGeneralizedAssignmentSolver::chain_move( Index j , Index h )
+{
+ const Index i = v_asg[ j ];
+
+ // out of the list of i, its last job taking its place
+ const Index p = v_apos[ j ];
+ const Index last = v_ajobs[ i * f_N + --v_acnt[ i ] ];
+ v_ajobs[ i * f_N + p ] = last;
+ v_apos[ last ] = p;
+
+ v_apos[ j ] = v_acnt[ h ];
+ v_ajobs[ h * f_N + v_acnt[ h ]++ ] = j;
+
+ v_load[ i ] -= v_A[ i * f_N + j ];
+ v_load[ h ] += v_A[ h * f_N + j ];
+ f_cost += v_C[ h * f_N + j ] - v_C[ i * f_N + j ];
+ v_asg[ j ] = h;
+
+ }  // end( RepairGeneralizedAssignmentSolver::chain_move )
 
 /*--------------------------------------------------------------------------*/
 

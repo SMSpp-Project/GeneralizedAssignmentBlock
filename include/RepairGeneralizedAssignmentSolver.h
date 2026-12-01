@@ -7,7 +7,7 @@
  * Variable hold (say, the solution of a Lagrangian relaxation, which may
  * violate the assignment constraints) into a feasible assignment, by a
  * greedy construction guided by that point followed by a local search with
- * shift and swap moves.
+ * shift and swap moves and, optionally, with ejection chains.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -97,6 +97,42 @@ namespace SMSpp_di_unipi_it
  *     generalized assignment problem" INFORMS Journal on Computing 16(2),
  *     133-151, 2004
  *
+ * - ejection chains: if intChainLength > 0, intChainRounds rounds of a
+ *   local search on the same penalized cost, with the same weights, from
+ *   the best feasible assignment found so far (or from the current one if
+ *   there is none), over the ejection chains of Yagiura et al.: job
+ *   \f$ j_1 \f$ leaves its agent \f$ i_1 \f$ for the agent \f$ i_2 \f$ of
+ *   job \f$ j_2 \f$, which leaves for the agent \f$ i_3 \f$ of job
+ *   \f$ j_3 \f$, and so on, the agents being all different, and the last
+ *   job \f$ j_k \f$ goes either to \f$ i_1 \f$ (a cycle, a swap if k = 2)
+ *   or to an agent out of the chain (a path, a shift if k = 1), for k up to
+ *   intChainLength. A job only goes to the agents of its candidate list,
+ *   the intCandAgents ones of smallest reduced cost
+ *   \f$ r_{ij} = L_{ij} + v_i A_{ij} \f$, where \f$ L_{ij} \f$ is the
+ *   cost of item j in the Objective of sub-Block i (its profit, where a
+ *   LagrangianDualSolver writes the Lagrangian cost
+ *   \f$ C_{ij} - u_j \f$) and \f$ v_i \geq 0 \f$ prices the capacity
+ *   of agent i: if some \f$ L_{ij} \f$ differs from \f$ C_{ij} \f$,
+ *   \f$ v_i \f$ is the dual of the capacity in the continuous relaxation
+ *   of the knapsack of agent i with costs \f$ L_{ij} \f$; otherwise
+ *   \f$ L_{ij} = C_{ij} \f$ and \f$ v \f$ is the best point of
+ *   intLagIter iterations of a subgradient method on the Lagrangian
+ *   relaxation of the capacity constraints,
+ *   \f$ \max_{ v \geq 0 } \sum_j \min_i \{ C_{ij} + v_i A_{ij} \}
+ *   - \sum_i v_i B_i \f$. The starting jobs \f$ j_1 \f$ are scanned
+ *   cyclically and the best chain of the first one that has an improving
+ *   chain is taken (first improvement over \f$ j_1 \f$, best improvement
+ *   over its chains); \f$ i_2 \f$ ranges over the candidate list of
+ *   \f$ j_1 \f$, and each further step is greedy, taking the agent t out
+ *   of the chain in the candidate list of the job in hand and the job of t
+ *   that minimize the change of the penalized cost so far plus the least
+ *   change of cost of that job to another agent of its list. With K =
+ *   intCandAgents, \f$ \ell \f$ = intChainLength and \f$ \bar{n} \f$
+ *   the average number of jobs of an agent, the chains of one starting job
+ *   cost \f$ O( K^2 \ell \bar{n} ) \f$, each step and each end of a chain
+ *   being evaluated in O(1) out of the loads of the agents; the weights are
+ *   updated after each round as above.
+ *
  * The best feasible assignment met along the way, after any move, is the
  * solution. The Variable that are fixed (in the sub-Block, or as
  * ColVariable) are respected: a job whose Variable of agent i is fixed to 1
@@ -145,6 +181,10 @@ class RepairGeneralizedAssignmentSolver : public CDASolver
 
  enum int_par_type_RGASlv {
   intNRounds = intLastAlgPar ,  ///< rounds of the penalized local search
+  intChainLength ,  ///< the most jobs an ejection chain moves
+  intChainRounds ,  ///< rounds of the search over the ejection chains
+  intCandAgents ,   ///< the agents in the candidate list of a job
+  intLagIter ,      ///< subgradient iterations for the capacity prices
   intLastRGASlvPar  ///< first allowed new int parameter for derived classes
   };
 
@@ -198,7 +238,21 @@ class RepairGeneralizedAssignmentSolver : public CDASolver
   *
   * - intNRounds [10]: the number of rounds of the local search on the
   *   penalized cost after the repair, 0 meaning that the solution is the
-  *   one of the repair. */
+  *   one of the repair;
+  *
+  * - intChainLength [0]: the largest number of jobs that an ejection chain
+  *   moves, 0 meaning that there is no search over the ejection chains
+  *   (1 gives the shifts, 2 also the swaps and the paths of two jobs);
+  *
+  * - intChainRounds [100]: the number of rounds of the search over the
+  *   ejection chains;
+  *
+  * - intCandAgents [10]: the number of agents in the candidate list of a
+  *   job, those of smallest reduced cost, 0 meaning all the agents;
+  *
+  * - intLagIter [100]: the number of iterations of the subgradient method
+  *   that prices the capacities when the sub-Block hold no Lagrangian
+  *   costs. */
 
  void set_par( idx_type par , int value ) override;
 
@@ -229,9 +283,14 @@ class RepairGeneralizedAssignmentSolver : public CDASolver
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
 
  [[nodiscard]] int get_dflt_int_par( idx_type par ) const override {
-  if( par == intNRounds )
-   return( 10 );
-  return( CDASolver::get_dflt_int_par( par ) );
+  switch( par ) {
+   case( intNRounds ):     return( 10 );
+   case( intChainLength ): return( 0 );
+   case( intChainRounds ): return( 100 );
+   case( intCandAgents ):  return( 10 );
+   case( intLagIter ):     return( 100 );
+   default:                return( CDASolver::get_dflt_int_par( par ) );
+   }
   }
 
  [[nodiscard]] double get_dflt_dbl_par( idx_type par ) const override {
@@ -254,6 +313,14 @@ class RepairGeneralizedAssignmentSolver : public CDASolver
   const override {
   if( name == "intNRounds" )
    return( intNRounds );
+  if( name == "intChainLength" )
+   return( intChainLength );
+  if( name == "intChainRounds" )
+   return( intChainRounds );
+  if( name == "intCandAgents" )
+   return( intCandAgents );
+  if( name == "intLagIter" )
+   return( intLagIter );
   return( CDASolver::int_par_str2idx( name ) );
   }
 
@@ -271,9 +338,18 @@ class RepairGeneralizedAssignmentSolver : public CDASolver
  [[nodiscard]] const std::string & int_par_idx2str( idx_type idx )
   const override {
   static const std::string _nr = "intNRounds";
-  if( idx == intNRounds )
-   return( _nr );
-  return( CDASolver::int_par_idx2str( idx ) );
+  static const std::string _cl = "intChainLength";
+  static const std::string _cr = "intChainRounds";
+  static const std::string _ca = "intCandAgents";
+  static const std::string _li = "intLagIter";
+  switch( idx ) {
+   case( intNRounds ):     return( _nr );
+   case( intChainLength ): return( _cl );
+   case( intChainRounds ): return( _cr );
+   case( intCandAgents ):  return( _ca );
+   case( intLagIter ):     return( _li );
+   default:                return( CDASolver::int_par_idx2str( idx ) );
+   }
   }
 
  [[nodiscard]] const std::string & dbl_par_idx2str( idx_type idx )
@@ -295,8 +371,9 @@ class RepairGeneralizedAssignmentSolver : public CDASolver
 
  /// looks for a feasible assignment guided by the point of the Variable
  /** Runs the construction, the repair and the improvement described in the
-  * general notes of the class, out of the current values and fixings of
-  * the Variable, and returns what is said there. \p changedvars is ignored,
+  * general notes of the class, then the search over the ejection chains if
+  * intChainLength > 0, out of the current values and fixings of the
+  * Variable, and returns what is said there. \p changedvars is ignored,
   * the data being read again at each call. */
 
  int compute( bool changedvars = true ) override;
@@ -398,6 +475,35 @@ class RepairGeneralizedAssignmentSolver : public CDASolver
  bool local_search( const std::vector< double > & alpha );
 
 /*--------------------------------------------------------------------------*/
+ /// updates the weights of the penalized cost after a round
+ void update_weights( std::vector< double > & alpha );
+
+/*--------------------------------------------------------------------------*/
+ /// the rounds of the search over the ejection chains
+ /** Runs the intChainRounds rounds of the search over the ejection chains
+  * described in the general notes of the class, with the weights \p alpha,
+  * which it updates after each round. */
+
+ void chain_phase( std::vector< double > & alpha );
+
+/*--------------------------------------------------------------------------*/
+ /// the reduced costs, the candidate lists and the job lists of the agents
+ void chain_prepare( void );
+
+/*--------------------------------------------------------------------------*/
+ /// the search over the ejection chains on the penalized cost
+ /** Moves the current assignment by the best ejection chain of the first
+  * starting job that has an improving one, until none improves the cost
+  * plus the excess of each agent i weighted by alpha[ i ], or a limit is
+  * hit. Returns false if a limit has been hit. */
+
+ bool chain_search( const std::vector< double > & alpha );
+
+/*--------------------------------------------------------------------------*/
+ /// moves job j to agent h, keeping the loads, the cost and the job lists
+ void chain_move( Index j , Index h );
+
+/*--------------------------------------------------------------------------*/
  /// records the current assignment if it is feasible and better than the best
  void record( void );
 
@@ -435,6 +541,10 @@ class RepairGeneralizedAssignmentSolver : public CDASolver
  int f_max_iter = Inf< int >();  ///< intMaxIter
  int f_log_verb = 0;             ///< intLogVerb
  int f_n_rounds = 10;            ///< intNRounds
+ int f_chain_len = 0;            ///< intChainLength
+ int f_chain_rounds = 100;       ///< intChainRounds
+ int f_cand_agents = 10;         ///< intCandAgents
+ int f_lag_iter = 100;           ///< intLagIter
  double f_max_time = Inf< double >();  ///< dblMaxTime
  double f_pen_incr = 1.3;        ///< dblPenaltyIncr
  double f_pen_decr = 0.8;        ///< dblPenaltyDecr
@@ -453,6 +563,23 @@ class RepairGeneralizedAssignmentSolver : public CDASolver
  std::vector< Index > v_asg;     ///< the current assignment
  std::vector< double > v_load;   ///< the current load of each agent
  double f_cost = 0;              ///< the cost of the current assignment
+
+ std::vector< double > v_rc;     ///< the reduced costs, agent-wise
+ Index f_K = 0;                  ///< the length of the candidate lists
+ std::vector< Index > v_cand;    ///< the candidate lists, job-wise
+ std::vector< Index > v_ncand;   ///< the length of each candidate list
+ std::vector< Index > v_cheap;   ///< the cheapest agent in each list
+ std::vector< double > v_cheap1; ///< its cost
+ std::vector< double > v_cheap2; ///< the second least cost in the list
+ std::vector< Index > v_ajobs;   ///< the jobs of each agent, agent-wise
+ std::vector< Index > v_acnt;    ///< the number of jobs of each agent
+ std::vector< Index > v_apos;    ///< the place of each job in its list
+ std::vector< char > v_inchain;  ///< 1 if the agent is in the chain
+ std::vector< Index > v_pj;      ///< the jobs of the chain at hand
+ std::vector< Index > v_pa;      ///< their agents
+ std::vector< Index > v_bj;      ///< the jobs of the best chain
+ std::vector< Index > v_ba;      ///< their agents
+ Index f_next = 0;               ///< the next starting job of the chains
 
  std::vector< Index > v_sol;     ///< the best feasible assignment
  double f_value = Inf< double >();  ///< its cost, + Inf if there is none
