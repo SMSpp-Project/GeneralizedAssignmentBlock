@@ -64,6 +64,7 @@ void RepairGeneralizedAssignmentSolver::set_Block( Block * block )
 
  CDASolver::set_Block( block );
  f_GAB = gab;
+ f_nelite = 0;  // the pool is of the old Block
  f_has_sol = false;
  f_value = Inf< double >();
  v_sol.clear();
@@ -86,6 +87,7 @@ void RepairGeneralizedAssignmentSolver::set_par( idx_type par , int value )
   case( intPrices ):      f_prices = std::max( value , 0 ); break;
   case( intPathRelink ):  f_pr_iter = std::max( value , 0 ); break;
   case( intElite ):       f_elite = std::max( value , 0 ); break;
+  case( intKeepElite ):   f_keep_elite = std::max( value , 0 ); break;
   default:            CDASolver::set_par( par , value );
   }
  }
@@ -119,6 +121,7 @@ int RepairGeneralizedAssignmentSolver::get_int_par( idx_type par ) const
   case( intPrices ):      return( f_prices );
   case( intPathRelink ):  return( f_pr_iter );
   case( intElite ):       return( f_elite );
+  case( intKeepElite ):   return( f_keep_elite );
   default:            return( CDASolver::get_int_par( par ) );
   }
  }
@@ -163,16 +166,28 @@ int RepairGeneralizedAssignmentSolver::compute( bool changedvars )
   return( kInfeasible );
   }
 
- // the pool of the path relinking, filled by record() and the chains
- f_nelite = 0;
- f_pr_next = 0;
+ // the pool of the path relinking, filled by record() and the chains; with
+ // intKeepElite the one of the previous call, if of the same size, less the
+ // assignments that the fixings of this one forbid
  if( ( f_pr_iter > 0 ) && ( f_elite > 0 ) ) {
-  v_eval.assign( f_elite , 0 );
-  v_elite.resize( std::size_t( f_elite ) * f_N );
+  const bool keep = f_keep_elite && ( f_nelite > 0 ) &&
+                    ( v_eval.size() == std::size_t( f_elite ) ) &&
+                    ( v_elite.size() == std::size_t( f_elite ) * f_N );
+  if( keep )
+   filter_elite();
+  else {
+   f_nelite = 0;
+   v_eval.assign( f_elite , 0 );
+   v_elite.resize( std::size_t( f_elite ) * f_N );
+   }
+  f_pr_next = 0;
   v_diff.resize( f_N );
   }
- else
+ else {
+  f_nelite = 0;
+  f_pr_next = 0;
   v_eval.clear();
+  }
 
  const bool started = ( f_start_mode > 0 ) && place_start();
  construct();
@@ -766,6 +781,29 @@ void RepairGeneralizedAssignmentSolver::offer( double cost )
  v_eval[ q ] = cost;
 
  }  // end( RepairGeneralizedAssignmentSolver::offer )
+
+/*--------------------------------------------------------------------------*/
+
+void RepairGeneralizedAssignmentSolver::filter_elite( void )
+{
+ Index n = 0;
+ for( Index q = 0 ; q < f_nelite ; ++q ) {
+  const Index * const s = v_elite.data() + q * f_N;
+  bool ok = true;
+  for( Index j = 0 ; ok && ( j < f_N ) ; ++j )
+   ok = ( s[ j ] < f_M ) && allowed( s[ j ] , j ) &&
+        ( ( ! v_forced[ j ] ) || ( s[ j ] == v_asg[ j ] ) );
+  if( ! ok )
+   continue;
+  if( n != q ) {
+   std::copy( s , s + f_N , v_elite.begin() + n * f_N );
+   v_eval[ n ] = v_eval[ q ];
+   }
+  ++n;
+  }
+ f_nelite = n;
+
+ }  // end( RepairGeneralizedAssignmentSolver::filter_elite )
 
 /*--------------------------------------------------------------------------*/
 

@@ -14,7 +14,10 @@
  * improvement of a given assignment (RepairCfg-PR.txt), from the one the
  * Variable hold and from the one set_start() gives, the latter with the
  * duals of the assignment constraints as prices, is never worse than its
- * start.
+ * start; finally, that a Solver that keeps its pool from a call to the next
+ * (RepairCfg-KE.txt) gives at its first call what one that does not keep
+ * it gives at each call, and later, also after the fixings, a feasible
+ * assignment no worse than its start that respects them.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -235,6 +238,87 @@ static bool compare( GeneralizedAssignmentBlock * gab , const char * what ,
  }
 
 /*--------------------------------------------------------------------------*/
+// improves start, worth value, twice with the Solver of icfg, which does not
+// keep its pool and has to give the same assignment both times, and with
+// kp, which keeps it [see intKeepElite]: if kp has never been called it has
+// to give that same assignment, and anyway a feasible one no worse than the
+// start; the Variable then hold the assignment of kp
+
+static bool keep_pool( GeneralizedAssignmentBlock * gab , const char * what ,
+		       const ComputeConfig * icfg ,
+		       RepairGeneralizedAssignmentSolver * kp , bool first ,
+		       const std::vector< Block::Index > & start ,
+		       double value )
+{
+ auto im = dynamic_cast< RepairGeneralizedAssignmentSolver * >(
+	     Solver::new_Solver( "RepairGeneralizedAssignmentSolver" ) );
+ gab->register_Solver( im );
+ im->set_ComputeConfig( icfg );
+ im->set_start( start );
+ kp->set_start( start );
+
+ bool ok = true;
+ const auto r1 = im->compute();
+ const double v1 = im->get_var_value();
+ const auto r2 = im->compute();
+ const double v2 = im->get_var_value();
+ const auto rk = kp->compute();
+ const double vk = kp->get_var_value();
+ if( ( r1 != Solver::kLowPrecision ) || ( r2 != Solver::kLowPrecision ) ||
+     ( rk != Solver::kLowPrecision ) || ( ! kp->has_var_solution() ) ) {
+  std::cerr << what << ": status " << r1 << ", " << r2 << " and " << rk
+	    << std::endl;
+  ok = false;
+  }
+ else {
+  if( v1 != v2 ) {
+   std::cerr << what << ": " << v1 << " and then " << v2
+	     << " with no pool kept" << std::endl;
+   ok = false;
+   }
+  if( first && ( vk != v1 ) ) {
+   std::cerr << what << ": " << vk << " with the pool kept, " << v1
+	     << " without, at the first call" << std::endl;
+   ok = false;
+   }
+  kp->get_var_solution();
+  if( ! check_solution( gab , vk ) ) {
+   std::cerr << what << ": no feasible assignment worth " << vk
+	     << " with the pool kept" << std::endl;
+   ok = false;
+   }
+  if( vk > value + 1e-9 ) {
+   std::cerr << what << ": " << vk << " from a start worth " << value
+	     << " with the pool kept" << std::endl;
+   ok = false;
+   }
+  std::cout << what << ": from " << value << " to " << v1
+	    << " with no pool kept, to " << vk << " with it" << std::endl;
+  }
+
+ im->set_start( {} );
+ kp->set_start( {} );
+ gab->unregister_Solver( im , true );
+ return( ok );
+ }
+
+// the assignment the Variable hold, and its cost
+
+static std::vector< Block::Index > held( GeneralizedAssignmentBlock * gab ,
+					 double & cost )
+{
+ std::vector< Block::Index > asg( gab->get_NJobs() , 0 );
+ cost = 0;
+ for( Block::Index j = 0 ; j < gab->get_NJobs() ; ++j )
+  for( Block::Index i = 0 ; i < gab->get_NAgents() ; ++i )
+   if( gab->get_x( i , j ) > 0.5 ) {
+    asg[ j ] = i;
+    cost += gab->get_Cost( i , j );
+    }
+ return( asg );
+ }
+
+/*--------------------------------------------------------------------------*/
 /*-------------------------------- main() ----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
@@ -323,11 +407,14 @@ int main( int argc , char ** argv )
 	      Configuration::deserialize( "RepairCfg-EC.txt" ) );
  auto icfg = dynamic_cast< ComputeConfig * >(
 	       Configuration::deserialize( "RepairCfg-PR.txt" ) );
- if( ( ! cfg ) || ( ! icfg ) ) {
-  std::cerr << "no ComputeConfig in RepairCfg-EC.txt or RepairCfg-PR.txt"
-	    << std::endl;
+ auto kcfg = dynamic_cast< ComputeConfig * >(
+	       Configuration::deserialize( "RepairCfg-KE.txt" ) );
+ if( ( ! cfg ) || ( ! icfg ) || ( ! kcfg ) ) {
+  std::cerr << "no ComputeConfig in RepairCfg-EC.txt, RepairCfg-PR.txt or "
+	    << "RepairCfg-KE.txt" << std::endl;
   delete cfg;
   delete icfg;
+  delete kcfg;
   return( 1 );
   }
 
@@ -336,6 +423,20 @@ int main( int argc , char ** argv )
   auto rg = type_d( m , n );
   const auto tag = "d" + std::to_string( m ) + "x" + std::to_string( n );
   ok &= compare( rg , tag.c_str() , cfg , icfg );
+
+  // the Solver that keeps its pool, called on the instance free twice and
+  // then after the fixings
+  auto kp = dynamic_cast< RepairGeneralizedAssignmentSolver * >(
+	      Solver::new_Solver( "RepairGeneralizedAssignmentSolver" ) );
+  rg->register_Solver( kp );
+  kp->set_ComputeConfig( kcfg );
+  double sv;
+  auto st = held( rg , sv );
+  const auto ktag = tag + " pool kept";
+  ok &= keep_pool( rg , ktag.c_str() , icfg , kp , true , st , sv );
+  st = held( rg , sv );
+  ok &= keep_pool( rg , ( ktag + " again" ).c_str() , icfg , kp , false ,
+		   st , sv );
 
   Block::Index i0 = 0;
   Block::Index i1 = 0;
@@ -355,11 +456,22 @@ int main( int argc , char ** argv )
    ok = false;
    }
 
+  st = held( rg , sv );
+  ok &= keep_pool( rg , ( ftag + " pool kept" ).c_str() , icfg , kp , false ,
+		   st , sv );
+  if( ( rg->get_x( h0 , 0 ) != 1 ) || ( rg->get_x( i1 , 1 ) != 0 ) ) {
+   std::cerr << ftag << " pool kept: the fixings are not respected"
+	     << std::endl;
+   ok = false;
+   }
+  rg->unregister_Solver( kp , true );
+
   delete rg;
   }
 
  delete cfg;
  delete icfg;
+ delete kcfg;
 
  if( ! ok )
   return( 1 );

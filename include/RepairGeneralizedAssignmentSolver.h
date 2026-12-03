@@ -152,6 +152,11 @@ namespace SMSpp_di_unipi_it
  *   the walk costing \f$ O( d^2 ) \f$ with d the number of jobs where the
  *   two assignments differ.
  *
+ * With intKeepElite = 1 the pool survives from a compute() to the next, so
+ * that a Solver called again (say, from the incumbent of a branch-and-bound
+ * each time it improves) relinks toward the assignments of the earlier
+ * calls; those that do not respect the fixings of the new call are dropped.
+ *
  * With intStart = 1 the Solver improves a given assignment rather than
  * building one: the start is the one given by set_start(), if any, or else
  * the one the Variable hold, if they hold one (each job with exactly one
@@ -228,6 +233,7 @@ class RepairGeneralizedAssignmentSolver : public CDASolver
   intPrices ,       ///< 1 = the duals of "assign" price the candidates
   intPathRelink ,   ///< iterations of the path relinking
   intElite ,        ///< the assignments in the pool of the path relinking
+  intKeepElite ,    ///< 1 = the pool is kept from a compute() to the next
   intLastRGASlvPar  ///< first allowed new int parameter for derived classes
   };
 
@@ -308,7 +314,13 @@ class RepairGeneralizedAssignmentSolver : public CDASolver
   *   after the ejection chains, 0 meaning none;
   *
   * - intElite [10]: the number of assignments in the pool of the path
-  *   relinking. */
+  *   relinking;
+  *
+  * - intKeepElite [0]: 1 keeps the pool of the path relinking from a
+  *   compute() to the next, as long as the Block, its size and intElite do
+  *   not change, the assignments that do not respect the fixings of the new
+  *   call being dropped at its start; 0 starts each call with an empty
+  *   pool. */
 
  void set_par( idx_type par , int value ) override;
 
@@ -349,6 +361,7 @@ class RepairGeneralizedAssignmentSolver : public CDASolver
    case( intPrices ):      return( 0 );
    case( intPathRelink ):  return( 0 );
    case( intElite ):       return( 10 );
+   case( intKeepElite ):   return( 0 );
    default:                return( CDASolver::get_dflt_int_par( par ) );
    }
   }
@@ -389,6 +402,8 @@ class RepairGeneralizedAssignmentSolver : public CDASolver
    return( intPathRelink );
   if( name == "intElite" )
    return( intElite );
+  if( name == "intKeepElite" )
+   return( intKeepElite );
   return( CDASolver::int_par_str2idx( name ) );
   }
 
@@ -414,6 +429,7 @@ class RepairGeneralizedAssignmentSolver : public CDASolver
   static const std::string _pr = "intPrices";
   static const std::string _pl = "intPathRelink";
   static const std::string _el = "intElite";
+  static const std::string _ke = "intKeepElite";
   switch( idx ) {
    case( intNRounds ):     return( _nr );
    case( intChainLength ): return( _cl );
@@ -424,6 +440,7 @@ class RepairGeneralizedAssignmentSolver : public CDASolver
    case( intPrices ):      return( _pr );
    case( intPathRelink ):  return( _pl );
    case( intElite ):       return( _el );
+   case( intKeepElite ):   return( _ke );
    default:                return( CDASolver::int_par_idx2str( idx ) );
    }
   }
@@ -594,6 +611,10 @@ class RepairGeneralizedAssignmentSolver : public CDASolver
  void offer( double cost );
 
 /*--------------------------------------------------------------------------*/
+ /// drops from the pool the assignments that violate the current fixings
+ void filter_elite( void );
+
+/*--------------------------------------------------------------------------*/
  /// the reduced costs, the candidate lists and the job lists of the agents
  void chain_prepare( void );
 
@@ -656,6 +677,7 @@ class RepairGeneralizedAssignmentSolver : public CDASolver
  int f_prices = 0;               ///< intPrices
  int f_pr_iter = 0;              ///< intPathRelink
  int f_elite = 10;               ///< intElite
+ int f_keep_elite = 0;           ///< intKeepElite
  double f_max_time = Inf< double >();  ///< dblMaxTime
  double f_pen_incr = 1.3;        ///< dblPenaltyIncr
  double f_pen_decr = 0.8;        ///< dblPenaltyDecr

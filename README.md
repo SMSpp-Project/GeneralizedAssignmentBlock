@@ -41,8 +41,10 @@ Lagrangian costs that the sub-`Block` hold, and with a positive
 as in the path relinking of the same authors (European Journal of
 Operational Research 169(2), 548-569, 2006). With `intStart` 1 it improves
 a given assignment (`set_start()`, or the one the `Variable` hold) instead
-of building one. It respects the fixed `Variable`, and it can be the primal
-recovery of a `PrimalProximalHeur` (`strRecoveryBSC`).
+of building one, and with `intKeepElite` 1 its pool survives from a call
+to the next. It respects the fixed `Variable`, and it can be the primal
+recovery of a `PrimalProximalHeur` (`strRecoveryBSC`) or the improvement of
+its incumbent (`strImproveBSC`).
 
 
 ## Getting started

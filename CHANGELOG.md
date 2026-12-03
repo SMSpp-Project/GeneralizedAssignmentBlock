@@ -45,6 +45,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Ibaraki and Glover between the best assignment and a pool of good ones
   (`intPathRelink`, default 0, none, and `intElite`, default 10)
 
+- `intKeepElite` of `RepairGeneralizedAssignmentSolver` (default 0) keeps
+  the pool of the path relinking from a `compute()` to the next, the
+  assignments that do not respect the fixings of the new call being
+  dropped, so that a Solver called again from an improved start (say, by
+  `strImproveBSC` of `PrimalProximalHeur`) relinks toward the assignments
+  of the earlier calls
+
 ### Changed
 
 - the makefiles of a new module give its shared library by default on Linux
