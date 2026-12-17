@@ -54,6 +54,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- the Doxygen of `RepairGeneralizedAssignmentSolver` writes in LaTeX the
+  penalized cost, the starting weights and their update by
+  `dblPenaltyIncr` and `dblPenaltyDecr`, and the subgradient method of
+  `intLagIter`, with the step of Polyak, its constant and the bound it
+  uses
+
 - the makefiles of a new module give its shared library by default on Linux
   and on macOS, as CMake does, and its objects with `SMSppSTATIC` [see
   `lib/makefile-shared` of SMS++]

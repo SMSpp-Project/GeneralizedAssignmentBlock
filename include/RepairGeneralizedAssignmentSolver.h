@@ -86,17 +86,32 @@ namespace SMSpp_di_unipi_it
  *   unless it gets stuck in one with \f$ E( \sigma ) > 0 \f$;
  *
  * - improvement: intNRounds rounds of the same local search on the
- *   penalized cost \f$ \sum_j C_{\sigma( j ) j} + \sum_i \alpha_i \max\{ 0 ,
- *   \sum_{ j : \sigma( j ) = i } A_{ij} - B_i \} \f$, which lets the search
- *   cross the infeasible assignments; the weights start from the ratio
- *   between the total cost and the total resource of the instance, and
- *   after each round those of the agents over their capacity are multiplied
- *   by dblPenaltyIncr if the assignment is infeasible, while all of them are
- *   multiplied by dblPenaltyDecr if it is feasible, as in
+ *   penalized cost
+ *   \f[
+ *     P_\alpha( \sigma ) = \sum_j C_{\sigma( j ) j} + \sum_i \alpha_i
+ *     \max\{ 0 , \sum_{ j : \sigma( j ) = i } A_{ij} - B_i \} \;\;,
+ *   \f]
+ *   which lets the search cross the infeasible assignments. The weights
+ *   start from \f$ \alpha_i = \sum | C_{ij} | / \sum | A_{ij} | \f$ (the
+ *   sums over the pairs not fixed to 1; 1 if either is 0), and after each
+ *   round, with \f$ \beta^+ \f$ = dblPenaltyIncr and \f$ \beta^- \f$ =
+ *   dblPenaltyDecr,
+ *   \f[
+ *     \alpha_i \leftarrow \beta^+ \alpha_i \;\; \mbox{for each } i
+ *     \mbox{ over its capacity, if } \sigma \mbox{ is infeasible}
+ *     \;\;,\qquad
+ *     \alpha_i \leftarrow \beta^- \alpha_i \;\; \mbox{for all } i
+ *     \mbox{, if } \sigma \mbox{ is feasible} \;\;,
+ *   \f]
+ *   so that the search is pushed back toward the feasible region when it
+ *   leaves it and allowed to leave it again when it is there; these are
+ *   the adaptive weights of
  *
  *     M. Yagiura, T. Ibaraki, F. Glover "An ejection chain approach for the
  *     generalized assignment problem" INFORMS Journal on Computing 16(2),
  *     133-151, 2004
+ *
+ *   here updated by two constant factors;
  *
  * - ejection chains: if intChainLength > 0, intChainRounds rounds of a
  *   local search on the same penalized cost, with the same weights, from
@@ -119,8 +134,16 @@ namespace SMSpp_di_unipi_it
  *   \f$ L_{ij} = C_{ij} \f$ and \f$ v \f$ is the best point of
  *   intLagIter iterations of a subgradient method on the Lagrangian
  *   relaxation of the capacity constraints,
- *   \f$ \max_{ v \geq 0 } \sum_j \min_i \{ C_{ij} + v_i A_{ij} \}
- *   - \sum_i v_i B_i \f$. The starting jobs \f$ j_1 \f$ are scanned
+ *   \f$ \max_{ v \geq 0 } \, \phi( v ) = \sum_j \min_i \{ C_{ij} +
+ *   v_i A_{ij} \} - \sum_i v_i B_i \f$, with the step of Polyak
+ *   \f$ v \leftarrow \max\{ 0 , v + \theta ( \bar{z} - \phi( v ) ) g /
+ *   \| g \|^2 \} \f$, \f$ g \f$ the subgradient (its norm over the
+ *   components with \f$ v_i > 0 \f$ or \f$ g_i > 0 \f$), \f$ \bar{z} \f$ the
+ *   cost of the best assignment found (or \f$ \sum_j \max_i | C_{ij} | \f$
+ *   if none), and \f$ \theta = 2 \f$ halved after 10 iterations without
+ *   improvement [B. T. Polyak, "Minimization of unsmooth functionals", USSR
+ *   Computational Mathematics and Mathematical Physics 9(3), 14-29, 1969].
+ *   The starting jobs \f$ j_1 \f$ are scanned
  *   cyclically and the best chain of the first one that has an improving
  *   chain is taken (first improvement over \f$ j_1 \f$, best improvement
  *   over its chains); \f$ i_2 \f$ ranges over the candidate list of
@@ -301,7 +324,7 @@ class RepairGeneralizedAssignmentSolver : public CDASolver
   *
   * - intLagIter [100]: the number of iterations of the subgradient method
   *   that prices the capacities when the sub-Block hold no Lagrangian
-  *   costs;
+  *   costs [see the general notes of the class], 0 meaning \f$ v = 0 \f$;
   *
   * - intStart [0]: 0 builds the assignment by the construction, 1 starts
   *   from the one given by set_start() or held by the Variable, if any
@@ -330,11 +353,12 @@ class RepairGeneralizedAssignmentSolver : public CDASolver
   *
   * - dblMaxTime [Inf]: the maximum time, in seconds, of each compute();
   *
-  * - dblPenaltyIncr [1.3]: after a round ending in an infeasible
-  *   assignment, the factor of the weight of each agent over its capacity;
+  * - dblPenaltyIncr [1.3]: \f$ \beta^+ \f$, after a round ending in an
+  *   infeasible assignment the factor of the weight of each agent over its
+  *   capacity [see the general notes of the class];
   *
-  * - dblPenaltyDecr [0.8]: after a round ending in a feasible assignment,
-  *   the factor of the weight of every agent. */
+  * - dblPenaltyDecr [0.8]: \f$ \beta^- \f$, after a round ending in a
+  *   feasible assignment the factor of the weight of every agent. */
 
  void set_par( idx_type par , double value ) override;
 
