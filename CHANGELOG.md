@@ -64,3 +64,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and on macOS, as CMake does, and its objects with `SMSppSTATIC` [see
   `lib/makefile-shared` of SMS++]
 
+### Fixed
+
+- `RepairGeneralizedAssignmentSolver` keeps in view the `get_*_par()` by
+  name, which those by index it redefines hid when it is the static type of
+  the call; `GeneralizedAssignmentBlock` keeps in view
+  `Block::load( const std::string & , char )`, which its `load()` from
+  memory hid

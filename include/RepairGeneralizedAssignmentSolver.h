@@ -298,6 +298,8 @@ class RepairGeneralizedAssignmentSolver : public CDASolver
 /*--------------------------------------------------------------------------*/
 
  using CDASolver::set_par;  // keep the other set_par() visible
+ using CDASolver::get_int_par;
+ using CDASolver::get_dbl_par;
 
  /// set the int parameters of RepairGeneralizedAssignmentSolver
  /** Set the int parameters of RepairGeneralizedAssignmentSolver:

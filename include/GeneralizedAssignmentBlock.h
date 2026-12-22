@@ -107,6 +107,8 @@ class GeneralizedAssignmentBlock : public Block
 /** @name Other initializations
  *  @{ */
 
+ using Block::load;  // restore the hidden overloaded methods
+
  /// loads the Generalized Assignment instance from memory
  /** Loads the Generalized Assignment instance from memory, moving the data
   * from the parameters:
