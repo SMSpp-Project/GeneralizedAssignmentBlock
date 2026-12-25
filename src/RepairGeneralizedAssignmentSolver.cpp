@@ -146,6 +146,16 @@ int RepairGeneralizedAssignmentSolver::compute( bool changedvars )
   throw( std::logic_error( "RepairGeneralizedAssignmentSolver::compute: "
 			   "no Block" ) );
 
+ // the mutex is given back however this method is left, the exceptions
+ // included, and so is the GeneralizedAssignmentBlock, which is only read
+ // here (also by the ejection chains) and hence read_lock()-ed for the
+ // whole call, unless the identity of this Solver owns it already: one that
+ // cannot be locked is reported by the return value
+ std::unique_lock< Solver > self( *this );
+ BlockLock lck( f_Block , f_id , true );
+ if( ! lck )
+  return( kBlockLocked );
+
  f_start = std::chrono::steady_clock::now();
  f_moves = 0;
  f_stop_iter = f_stop_time = false;

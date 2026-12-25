@@ -504,7 +504,10 @@ class RepairGeneralizedAssignmentSolver : public CDASolver
   * intChainLength > 0 and the path relinking if intPathRelink > 0, out of
   * the current values and fixings of the Variable (or out of the start,
   * with intStart = 1), and returns what is said there. \p changedvars is
-  * ignored, the data being read again at each call. */
+  * ignored, the data being read again at each call. The
+  * GeneralizedAssignmentBlock is read_lock()-ed for the whole call, unless
+  * the identity of the Solver owns it already [see Block::is_owned_by()]:
+  * kBlockLocked is returned if it cannot be. */
 
  int compute( bool changedvars = true ) override;
 

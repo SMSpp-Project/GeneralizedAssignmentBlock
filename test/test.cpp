@@ -17,7 +17,11 @@
  * start; finally, that a Solver that keeps its pool from a call to the next
  * (RepairCfg-KE.txt) gives at its first call what one that does not keep
  * it gives at each call, and later, also after the fixings, a feasible
- * assignment no worse than its start that respects them.
+ * assignment no worse than its start that respects them. In compute() the
+ * RepairGeneralizedAssignmentSolver waits for a write lock of the
+ * GeneralizedAssignmentBlock that another thread holds, returns
+ * kBlockLocked under one of another owner in its thread, goes on under one
+ * of its identity, and gives the GeneralizedAssignmentBlock back.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -29,11 +33,19 @@
 /*------------------------------ INCLUDES ----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
+#include <atomic>
+
+#include <chrono>
+
 #include <cmath>
 
 #include <cstdint>
 
 #include <iostream>
+
+#include <latch>
+
+#include <thread>
 
 #include "RepairGeneralizedAssignmentSolver.h"
 
@@ -321,6 +333,82 @@ static std::vector< Block::Index > held( GeneralizedAssignmentBlock * gab ,
 /*--------------------------------------------------------------------------*/
 /*-------------------------------- main() ----------------------------------*/
 /*--------------------------------------------------------------------------*/
+// whether the compute() of s, which returns status, waits for a write lock
+// of block that another thread holds, returns kBlockLocked under one of
+// another owner in this thread, goes on under one of the identity of s, and
+// gives block back
+
+static bool check_lock( Block * block , Solver * s , int status )
+{
+ int other = 0;  // the identity of another owner
+ bool ok = true;
+
+ // a write lock of another thread: compute() waits until it is given back
+ {
+  std::latch held( 1 );
+  std::latch release( 1 );
+  std::atomic< bool > done = false;
+  bool locked = false;
+  int st = Solver::kUnEval;
+  std::thread holder( [ & ]() {
+   locked = block->lock( & other );
+   held.count_down();
+   release.wait();
+   if( locked )
+    block->unlock( & other );
+   } );
+  held.wait();
+  std::thread solver( [ & ]() {
+   st = s->compute();
+   done = true;
+   } );
+  std::this_thread::sleep_for( std::chrono::milliseconds( 100 ) );
+  const bool waited = ! done;
+  release.count_down();
+  holder.join();
+  solver.join();
+  if( ! ( locked && waited && ( st == status ) ) ) {
+   std::cerr << "lock: compute() does not wait for another thread"
+	     << std::endl;
+   ok = false;
+   }
+  }
+
+ // a write lock of another owner in this thread
+ if( block->lock( & other ) ) {
+  if( s->compute() != Solver::kBlockLocked ) {
+   std::cerr << "lock: no kBlockLocked under another owner" << std::endl;
+   ok = false;
+   }
+  block->unlock( & other );
+  }
+ else
+  ok = false;
+
+ // a write lock of the identity of the Solver, as lent to it
+ if( block->lock( s->id() ) ) {
+  if( ( s->compute() != status ) || ( ! block->is_owned_by( s->id() ) ) ) {
+   std::cerr << "lock: compute() does not go on under its identity"
+	     << std::endl;
+   ok = false;
+   }
+  block->unlock( s->id() );
+  }
+ else
+  ok = false;
+
+ // the Block is free after compute()
+ if( block->lock( & other ) )
+  block->unlock( & other );
+ else {
+  std::cerr << "lock: the Block is not given back" << std::endl;
+  ok = false;
+  }
+
+ return( ok );
+ }
+
+/*--------------------------------------------------------------------------*/
 
 int main( int argc , char ** argv )
 {
@@ -370,6 +458,9 @@ int main( int argc , char ** argv )
    ok = false;
    }
   }
+
+ // the lock of the GeneralizedAssignmentBlock in compute()
+ ok &= check_lock( gab , slvr , Solver::kLowPrecision );
 
  // job 0 fixed to agent 1: it stays there, and the optimum is still 4
  gab->get_knapsack( 1 )->fix_x( true , 0 );

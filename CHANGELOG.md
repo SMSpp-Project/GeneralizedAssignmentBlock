@@ -66,6 +66,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `RepairGeneralizedAssignmentSolver::compute()` holds the mutex of the
+  `Solver` by a `std::unique_lock` and `read_lock()`s the
+  `GeneralizedAssignmentBlock` for the whole call by a `BlockLock`, unless
+  its identity owns it already (as lent to it), as `Block.h` asks of a
+  `Solver` that reads its `Block`: a write lock of another thread makes it
+  wait, one of another owner in its thread makes it return `kBlockLocked`,
+  and an exception gives both locks back
+
 - `RepairGeneralizedAssignmentSolver` keeps in view the `get_*_par()` by
   name, which those by index it redefines hid when it is the static type of
   the call; `GeneralizedAssignmentBlock` keeps in view
