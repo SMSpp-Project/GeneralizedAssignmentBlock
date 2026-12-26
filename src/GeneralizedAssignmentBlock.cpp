@@ -186,6 +186,44 @@ void GeneralizedAssignmentBlock::generate_abstract_constraints(
  }  // end( GeneralizedAssignmentBlock::generate_abstract_constraints )
 
 /*--------------------------------------------------------------------------*/
+/*---------------------- Methods for changing the data ---------------------*/
+/*--------------------------------------------------------------------------*/
+
+void GeneralizedAssignmentBlock::chg_costs( Index i , MF_dbl_sp NC ,
+					    Range rng , ModParam issueMod ,
+					    ModParam issueAMod )
+{
+ if( i >= f_M )
+  throw( std::invalid_argument( "GeneralizedAssignmentBlock::chg_costs: "
+				"invalid agent" ) );
+ rng.second = std::min( rng.second , f_N );
+ if( rng.second <= rng.first )  // nothing to change
+  return;
+ if( NC.size() < rng.second - rng.first )
+  throw( std::invalid_argument( "GeneralizedAssignmentBlock::chg_costs: "
+				"the span is shorter than the Range" ) );
+
+ std::copy( NC.begin() , NC.begin() + ( rng.second - rng.first ) ,
+	    v_C.begin() + i * f_N + rng.first );
+ get_knapsack( i )->chg_profits( NC , rng , issueMod , issueAMod );
+
+ }  // end( GeneralizedAssignmentBlock::chg_costs )
+
+/*--------------------------------------------------------------------------*/
+
+void GeneralizedAssignmentBlock::chg_capacity( Index i , double NC ,
+					       ModParam issueMod ,
+					       ModParam issueAMod )
+{
+ if( i >= f_M )
+  throw( std::invalid_argument( "GeneralizedAssignmentBlock::chg_capacity: "
+				"invalid agent" ) );
+ v_B[ i ] = NC;
+ get_knapsack( i )->chg_capacity( NC , issueMod , issueAMod );
+
+ }  // end( GeneralizedAssignmentBlock::chg_capacity )
+
+/*--------------------------------------------------------------------------*/
 /*------------------------- Methods for R3 Blocks --------------------------*/
 /*--------------------------------------------------------------------------*/
 

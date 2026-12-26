@@ -66,6 +66,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `GeneralizedAssignmentBlock::chg_costs()` and `chg_capacity()` change the
+  costs and the capacity of an agent, in the `BinaryKnapsackBlock` of the
+  agent too: the costs could only be changed as the profits of the
+  sub-Block, which left `get_Costs()` and the copies of `get_R3_Block()` with
+  the costs loaded, so that `RepairGeneralizedAssignmentSolver` priced its
+  assignments with them and a `BranchAndXSolver` using it gave the value of
+  the old costs as optimal. The pool that `RepairGeneralizedAssignmentSolver`
+  keeps with `intKeepElite` is priced again at each `compute()`. The unit
+  test checks a change of the costs
+
 - `RepairGeneralizedAssignmentSolver::compute()` holds the mutex of the
   `Solver` by a `std::unique_lock` and `read_lock()`s the
   `GeneralizedAssignmentBlock` for the whole call by a `BlockLock`, unless

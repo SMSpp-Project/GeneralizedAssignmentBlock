@@ -805,10 +805,14 @@ void RepairGeneralizedAssignmentSolver::filter_elite( void )
         ( ( ! v_forced[ j ] ) || ( s[ j ] == v_asg[ j ] ) );
   if( ! ok )
    continue;
-  if( n != q ) {
+  // the cost again, those of the instance having possibly changed since
+  // [see GeneralizedAssignmentBlock::chg_costs()]
+  double c = 0;
+  for( Index j = 0 ; j < f_N ; ++j )
+   c += v_C[ s[ j ] * f_N + j ];
+  if( n != q )
    std::copy( s , s + f_N , v_elite.begin() + n * f_N );
-   v_eval[ n ] = v_eval[ q ];
-   }
+  v_eval[ n ] = c;
   ++n;
   }
  f_nelite = n;

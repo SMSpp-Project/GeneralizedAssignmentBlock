@@ -462,6 +462,25 @@ int main( int argc , char ** argv )
  // the lock of the GeneralizedAssignmentBlock in compute()
  ok &= check_lock( gab , slvr , Solver::kLowPrecision );
 
+ // the costs of agent 1 down to 0.5 by chg_costs(), in the sub-Block too:
+ // two jobs go to agent 1, and the optimum is worth 2; then back to 2
+ {
+  const std::vector< double > half( 3 , 0.5 );
+  const std::vector< double > two( 3 , 2 );
+  gab->chg_costs( 1 , half );
+  rc = slvr->compute();
+  if( ( gab->get_Cost( 1 , 2 ) != 0.5 ) ||
+      ( gab->get_knapsack( 1 )->get_Profit( 2 ) != 0.5 ) ||
+      ( rc != Solver::kLowPrecision ) || ( slvr->get_var_value() != 2 ) ) {
+   std::cerr << "changed costs: cost " << gab->get_Cost( 1 , 2 )
+	     << ", profit " << gab->get_knapsack( 1 )->get_Profit( 2 )
+	     << ", status " << rc << ", value " << slvr->get_var_value()
+	     << std::endl;
+   ok = false;
+   }
+  gab->chg_costs( 1 , two );
+  }
+
  // job 0 fixed to agent 1: it stays there, and the optimum is still 4
  gab->get_knapsack( 1 )->fix_x( true , 0 );
  rc = slvr->compute();

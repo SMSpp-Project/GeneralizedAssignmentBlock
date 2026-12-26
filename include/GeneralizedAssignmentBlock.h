@@ -71,7 +71,16 @@ namespace SMSpp_di_unipi_it
  * Objective of its own: the objective is the sum of these of the
  * sub-Block. Relaxing the assignment Constraint, as a LagrangianDualSolver
  * does, leaves one knapsack for each agent, and the Lagrangian Dual gives
- * the bound of the Dantzig-Wolfe reformulation of the problem. */
+ * the bound of the Dantzig-Wolfe reformulation of the problem.
+ *
+ * The costs and the capacities are changed by chg_costs() and
+ * chg_capacity(), which change them in the sub-Block too, issuing the
+ * Modification of the BinaryKnapsackBlock. A change of the profits made in
+ * a sub-Block alone is not one of the costs of the problem, which
+ * get_Costs() still gives: this is what a LagrangianDualSolver does when it
+ * writes the Lagrangian costs in the Objective of the sub-Block, and what
+ * a Solver that reads the costs here (say,
+ * RepairGeneralizedAssignmentSolver) relies upon. */
 
 class GeneralizedAssignmentBlock : public Block
 {
@@ -193,6 +202,31 @@ class GeneralizedAssignmentBlock : public Block
 
  void generate_abstract_constraints( Configuration * stcc = nullptr )
   override;
+
+/**@} ----------------------------------------------------------------------*/
+/*------ Methods for changing the data of the GeneralizedAssignmentBlock ---*/
+/*--------------------------------------------------------------------------*/
+/** @name Methods for changing the data of the GeneralizedAssignmentBlock
+ *  @{ */
+
+ /// change the costs of agent i for the jobs in \p rng
+ /** The k-th element of \p NC is the new cost C[ i ][ rng.first + k ];
+  * \p rng is restricted to the jobs there are, and \p NC has to be at
+  * least as long as it. The profits of the BinaryKnapsackBlock of agent i
+  * are changed with them [see BinaryKnapsackBlock::chg_profits()], which
+  * issues the Modification as \p issueMod and \p issueAMod say. */
+
+ void chg_costs( Index i , MF_dbl_sp NC , Range rng = INFRange ,
+		 ModParam issueMod = eNoBlck , ModParam issueAMod = eNoBlck );
+
+/*--------------------------------------------------------------------------*/
+ /// change the capacity of agent i
+ /** The capacity of the BinaryKnapsackBlock of agent i is changed with it
+  * [see BinaryKnapsackBlock::chg_capacity()], which issues the
+  * Modification as \p issueMod and \p issueAMod say. */
+
+ void chg_capacity( Index i , double NC , ModParam issueMod = eNoBlck ,
+		    ModParam issueAMod = eNoBlck );
 
 /**@} ----------------------------------------------------------------------*/
 /*------ Methods for reading the data of the GeneralizedAssignmentBlock ----*/

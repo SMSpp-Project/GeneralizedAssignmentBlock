@@ -27,7 +27,9 @@ problems, which any `Solver` of `BinaryKnapsackBlock` can solve, while a
 
 The data can be read from netCDF (`deserialize()`), from a text file in the
 format of one instance of the OR-Library (the numbers of agents and jobs,
-the costs, the resources and the capacities) or from memory (`load()`).
+the costs, the resources and the capacities) or from memory (`load()`);
+`chg_costs()` and `chg_capacity()` change the costs and the capacity of an
+agent, in its `BinaryKnapsackBlock` too.
 
 `RepairGeneralizedAssignmentSolver` is a heuristic `:Solver` that turns the
 point the `Variable` hold, typically the solution of the Lagrangian

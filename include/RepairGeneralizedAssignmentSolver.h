@@ -208,10 +208,12 @@ namespace SMSpp_di_unipi_it
  * assignment (a job fixed to two agents or to none, or agents whose fixed
  * jobs exceed their capacity) compute() returns kInfeasible.
  *
- * The costs are those of the GeneralizedAssignmentBlock, which nobody
- * changes, while the Objective of the sub-Block may hold different ones (a
- * LagrangianDualSolver writes there the Lagrangian costs); the resources
- * and the capacities are those of the sub-Block, which hold the capacity
+ * The costs are those of the GeneralizedAssignmentBlock, which only its
+ * chg_costs() changes, while the Objective of the sub-Block may hold
+ * different ones (a LagrangianDualSolver writes there the Lagrangian
+ * costs); they are read at each compute(), and the assignments kept by
+ * intKeepElite are priced again with them; the resources and the
+ * capacities are those of the sub-Block, which hold the capacity
  * Constraint. compute() does not write into the Variable, which still hold
  * the guide afterwards; get_var_solution() writes the solution there.
  *
