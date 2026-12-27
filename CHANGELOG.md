@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `is_feasible()` checks the assignment constraints, out of the values of
+  the Variable or of the abstract representation, with the tolerance of
+  the `BinaryKnapsackBlock` (the base class only checked the sub-Block), so
+  that the incumbent of a reoptimizing branch-and-bound is checked after a
+  change of the problem; the unit test checks it on an assignment and on
+  two that are not
+
 - initial module skeleton generated from ModuleTemplate
 
 - `GeneralizedAssignmentBlock`, the Generalized Assignment Problem as one
@@ -53,6 +60,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of the earlier calls
 
 ### Changed
+
+- the physical Modification of `chg_capacity()` say whether the region of
+  the agent shrinks or grows, and those of `chg_costs()` whether the
+  objective goes up or down when all the costs move the same way, as those
+  of the `BinaryKnapsackBlock` that issues them do, so that a
+  reoptimizing branch-and-bound keeps the bounds that stay valid
 
 - the Doxygen of `RepairGeneralizedAssignmentSolver` writes in LaTeX the
   penalized cost, the starting weights and their update by

@@ -73,14 +73,15 @@ namespace SMSpp_di_unipi_it
  * does, leaves one knapsack for each agent, and the Lagrangian Dual gives
  * the bound of the Dantzig-Wolfe reformulation of the problem.
  *
- * The costs and the capacities are changed by chg_costs() and
- * chg_capacity(), which change them in the sub-Block too, issuing the
- * Modification of the BinaryKnapsackBlock. A change of the profits made in
- * a sub-Block alone is not one of the costs of the problem, which
- * get_Costs() still gives: this is what a LagrangianDualSolver does when it
- * writes the Lagrangian costs in the Objective of the sub-Block, and what
- * a Solver that reads the costs here (say,
- * RepairGeneralizedAssignmentSolver) relies upon. */
+ * The costs and the capacities are changed by chg_costs() and chg_capacity(),
+ * which change them in the sub-Block too, issuing the Modification of the
+ * BinaryKnapsackBlock, which say the direction of the change when it is known
+ * [see BinaryKnapsackBlock::changes_of()]. A change of the profits made in a
+ * sub-Block alone is not one of the costs of the problem, which get_Costs()
+ * still gives: this is what a LagrangianDualSolver does when it writes the
+ * Lagrangian costs in the Objective of the sub-Block, and what a Solver that
+ * reads the costs here (say, RepairGeneralizedAssignmentSolver) relies
+ * upon. */
 
 class GeneralizedAssignmentBlock : public Block
 {
@@ -335,6 +336,32 @@ class GeneralizedAssignmentBlock : public Block
 
  void map_forward_solution( Block * R3B , Configuration * r3bc = nullptr ,
                             Configuration * solc = nullptr ) override;
+
+/**@} ----------------------------------------------------------------------*/
+/*--------------------- Methods for checking the Block ---------------------*/
+/*--------------------------------------------------------------------------*/
+/** @name Methods for checking the Block
+ *  @{ */
+
+ /// whether the values of the Variable are a feasible assignment
+ /** Returns true if the values of the Variable of the sub-Block satisfy
+  * the N assignment Constraint, i.e., each job is assigned to exactly one
+  * agent, and if each sub-Block is feasible [see
+  * BinaryKnapsackBlock::is_feasible()]. If useabstract is true and the
+  * assignment Constraint have been constructed, they are checked as the
+  * static methods RowConstraint::is_feasible() do; otherwise, out of the
+  * values of the Variable.
+  *
+  * The tolerance, and whether it is relative or absolute, are found as in
+  * BinaryKnapsackBlock::is_feasible(): in fsbc if it is a
+  * SimpleConfiguration< double > or a
+  * SimpleConfiguration< std::pair< double , int > >, which is then given
+  * to the sub-Block too, otherwise in the f_is_feasible_Configuration of
+  * the BlockConfig, otherwise Block::DefaultFeasTol, relative; the
+  * sub-Block are given nullptr unless fsbc carries the tolerance. */
+
+ bool is_feasible( bool useabstract = false ,
+                   Configuration * fsbc = nullptr ) override;
 
 /**@} ----------------------------------------------------------------------*/
 /*----------------------- Methods for handling Solution --------------------*/

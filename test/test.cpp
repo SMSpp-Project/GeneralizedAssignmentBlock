@@ -21,7 +21,10 @@
  * RepairGeneralizedAssignmentSolver waits for a write lock of the
  * GeneralizedAssignmentBlock that another thread holds, returns
  * kBlockLocked under one of another owner in its thread, goes on under one
- * of its identity, and gives the GeneralizedAssignmentBlock back.
+ * of its identity, and gives the GeneralizedAssignmentBlock back. On the
+ * optimum of the small instance, is_feasible() accepts the assignment and
+ * rejects it with a job on every agent and on none, out of the data and of
+ * the abstract Constraint.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -409,6 +412,44 @@ static bool check_lock( Block * block , Solver * s , int status )
  }
 
 /*--------------------------------------------------------------------------*/
+// is_feasible(), out of the data and of the abstract Constraint, on the
+// assignment the Variable hold, which has to be feasible, then with job 0
+// on every agent and on none, which are not; the Variable are put back
+
+static bool check_feasible( GeneralizedAssignmentBlock * gab )
+{
+ const auto M = gab->get_NAgents();
+ std::vector< double > x0( M );
+ for( Block::Index i = 0 ; i < M ; ++i )
+  x0[ i ] = gab->get_x( i , 0 );
+
+ const auto set = [ & ]( auto value ) {
+  for( Block::Index i = 0 ; i < M ; ++i )
+   gab->get_knapsack( i )->get_Var( 0 )->set_value( value( i ) );
+  };
+
+ bool ok = true;
+ const auto expect = [ & ]( const char * what , bool feasible ) {
+  for( bool abstract : { false , true } )
+   if( gab->is_feasible( abstract ) != feasible ) {
+    std::cerr << "is_feasible( " << abstract << " ) " << what << ": "
+	      << ! feasible << std::endl;
+    ok = false;
+    }
+  };
+
+ expect( "on the optimum" , true );
+ set( []( Block::Index ) { return( 1.0 ); } );
+ expect( "with job 0 on every agent" , false );
+ set( []( Block::Index ) { return( 0.0 ); } );
+ expect( "with job 0 on no agent" , false );
+ set( [ & ]( Block::Index i ) { return( x0[ i ] ); } );
+ expect( "put back" , true );
+
+ return( ok );
+ }
+
+/*--------------------------------------------------------------------------*/
 
 int main( int argc , char ** argv )
 {
@@ -458,6 +499,10 @@ int main( int argc , char ** argv )
    ok = false;
    }
   }
+
+ // is_feasible() on the optimum, then with job 0 on both agents, then
+ // with job 0 on no agent, out of the data and of the abstract Constraint
+ ok &= check_feasible( gab );
 
  // the lock of the GeneralizedAssignmentBlock in compute()
  ok &= check_lock( gab , slvr , Solver::kLowPrecision );

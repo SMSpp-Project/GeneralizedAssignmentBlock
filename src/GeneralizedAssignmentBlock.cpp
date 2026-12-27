@@ -16,6 +16,8 @@
 /*------------------------------ INCLUDES ----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
+#include <cmath>
+
 #include "GeneralizedAssignmentBlock.h"
 
 #include "LinearFunction.h"
@@ -289,6 +291,58 @@ void GeneralizedAssignmentBlock::map_forward_solution( Block * R3B ,
   v_Block[ i ]->map_forward_solution( copy->v_Block[ i ] );
 
  }  // end( GeneralizedAssignmentBlock::map_forward_solution )
+
+/*--------------------------------------------------------------------------*/
+/*--------------------- Methods for checking the Block ---------------------*/
+/*--------------------------------------------------------------------------*/
+
+bool GeneralizedAssignmentBlock::is_feasible( bool useabstract ,
+					      Configuration * fsbc )
+{
+ double eps = DefaultFeasTol;
+ bool rel_viol = true;
+
+ // the tolerance, and whether it is relative, out of a Configuration;
+ // false if it does not carry them
+ auto extract_parameters = [ & eps , & rel_viol ]( Configuration * c )
+  -> bool {
+  if( auto tc = dynamic_cast< SimpleConfiguration< double > * >( c ) ) {
+   eps = tc->f_value;
+   return( true );
+   }
+  if( auto tc = dynamic_cast<
+       SimpleConfiguration< std::pair< double , int > > * >( c ) ) {
+   eps = tc->f_value.first;
+   rel_viol = tc->f_value.second;
+   return( true );
+   }
+  return( false );
+  };
+
+ const bool given = extract_parameters( fsbc );
+ if( ( ! given ) && f_BlockConfig )
+  extract_parameters( f_BlockConfig->f_is_feasible_Configuration );
+
+ for( auto blck : v_Block )
+  if( ! blck->is_feasible( useabstract , given ? fsbc : nullptr ) )
+   return( false );
+
+ if( useabstract && ( AR & HasCns ) )
+  return( RowConstraint::is_feasible( v_assign , eps , rel_viol ) );
+
+ // each job to exactly one agent, out of the values of the Variable; the
+ // right-hand side is 1, hence the relative tolerance is the absolute one
+ for( Index j = 0 ; j < f_N ; ++j ) {
+  double sum = 0;
+  for( Index i = 0 ; i < f_M ; ++i )
+   sum += get_x( i , j );
+  if( std::abs( sum - 1 ) > eps )
+   return( false );
+  }
+
+ return( true );
+
+ }  // end( GeneralizedAssignmentBlock::is_feasible )
 
 /*--------------------------------------------------------------------------*/
 /*-- METHODS FOR LOADING, PRINTING & SAVING THE GeneralizedAssignmentBlock -*/
